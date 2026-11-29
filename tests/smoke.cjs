@@ -83,6 +83,16 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.deepStrictEqual(errors, [], 'no script errors on the sign-in screen');
       await ctx.close();
     }
+    // On a computer the sign-in card is at the top, beside the pitch, without scrolling
+    {
+      const { page, errors, ctx } = await open(browser, base, { user: null, data: DATA }, DESK);
+      await page.waitForSelector('#view-auth:not([hidden])');
+      const box = await page.locator('#auth-panel').boundingBox();
+      assert.ok(box.y < 200 && box.x > 600, 'sign-in card at the top right');
+      assert.ok(await page.isHidden('#view-auth .home-signin') && await page.isHidden('.hero-cta .btn-google'), 'no second Sign in or Google button beside the card');
+      assert.deepStrictEqual(errors, []);
+      await ctx.close();
+    }
     // Signed in, but the database never answers: the "can't reach" screen, not the sign-in page
     {
       const { page, errors, ctx } = await open(browser, base, { user: USER, data: DATA, hangReads: true });
@@ -229,11 +239,13 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     assert.match(await page.textContent('#hist-list .row .sr-only'), / to /);
     assert.ok(await page.locator('#hist-list .row-repeat').count() >= 3, 'Repeat on every row');
     assert.match(await page.textContent('#hist-list'), /Seen/);
+    assert.doesNotMatch(await page.textContent('#hist-list'), /Submitted by/, 'no "Submitted by" when one person uses the profile');
     // A reply from dispatch: a chip on the row, and the thread in the request
     await page.evaluate(() => window.__fakeDb.put('messages/m1', { rid: 'r1', company_id: 'c1', ref_no: 1201, from: 'dispatch', text: 'A driver is on the way.', at: Date.now(), by_uid: 'staff1', by_name: 'dana' }));
     await page.waitForSelector('#hist-list .chip.msg');
     await page.click('#hist-list .row[data-id=r1]');
     await page.waitForSelector('#sheet-body .msgs .msg.them');
+    assert.ok(await page.isVisible('#sheet-body .steps') && !/Status/.test(await page.textContent('#sheet-body .dl')), 'status shows once, as the timeline');
     await page.fill('#sheet-body form[data-msg-form] textarea', 'Thanks! Back door please.');
     await page.click('#sheet-body form[data-msg-form] button');
     await page.waitForFunction(() => Object.values(window.__fakeDb.get('messages')).some((m) => m.from === 'customer' && m.by_uid === 'u1' && m.company_id === 'c1' && m.rid === 'r1'));
@@ -334,7 +346,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await page.keyboard.press('Escape');
     await page.waitForSelector('#sheet[hidden]', { state: 'attached' });
     await page.click('.tab[data-nav=history]');
-    assert.strictEqual((await page.textContent('#hist-status [data-status=new]')).trim(), 'Not dispatched yet');
+    assert.strictEqual((await page.textContent('#hist-status [data-status=new]')).trim(), 'Waiting');
     await page.click('#hist-status [data-status=removed]');
     assert.match(await page.textContent('#hist-list'), /#1201/, 'Removed filter shows removed pickups');
     assert.strictEqual(await page.locator('#hist-list .row').count(), 1);
@@ -474,7 +486,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await pg.click('#btn-review');
       // Check and send: the summary, the warnings, payment on the last choice
       assert.strictEqual((await pg.textContent('#guide-q')).trim(), 'Check and send');
-      assert.match(await pg.textContent('#check-sum'), /You already sent a pickup from Acme Supply 2[56] min ago \(#1201\)/);
+      assert.match(await pg.textContent('#check-notes'), /You already sent a pickup from Acme Supply 2[56] min ago \(#1201\)/);
       assert.match(await pg.textContent('#check-sum'), /Pickup\s*Acme Supply\s*12 Main St[\s\S]*Not set \(optional\)[\s\S]*2 pallets/);
       assert.ok(await pg.isChecked('input[name=payment][value=prepaid]'), 'payment starts on the last choice');
       assert.strictEqual((await pg.textContent('#btn-review')).trim(), 'Send request');
