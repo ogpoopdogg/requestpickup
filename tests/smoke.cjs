@@ -46,8 +46,8 @@ function serve() {
 
 const PHONE = { width: 390, height: 844 };
 const DESK = { width: 1280, height: 900 };
-async function open(browser, url, fake, viewport = PHONE) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: viewport === PHONE, serviceWorkers: 'block' });
+async function open(browser, url, fake, viewport = PHONE, more = {}) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: viewport === PHONE, serviceWorkers: 'block', ...more });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -526,6 +526,56 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.strictEqual(await pg.evaluate(() => S.step), 4, 'the closing sheet does not send the form back to step 1');
       assert.deepStrictEqual(eg, [], 'no script errors in the guided steps');
       await cg.close();
+    }
+    // Install tips on an iPhone that hasn't added the app yet: History, Account, after a send (once more after
+    // 3 pickups), and New pickup before the first pickup. Each has its own Not now.
+    {
+      const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
+      const { page: pi, errors: ei, ctx: ci } = await open(browser, base, { user: USER, data: DATA }, PHONE, IPHONE);
+      await pi.waitForSelector('#view-app:not([hidden])');
+      assert.strictEqual(await pi.locator('#new-install .install-tip').count(), 0, 'no New pickup tip once pickups have been sent');
+      await pi.click('[data-nav=history]');
+      await pi.waitForSelector('#hist-install .install-tip');
+      await shot(pi, 'install-history');
+      await pi.click('#hist-install [data-act=install-tip-off]');
+      assert.strictEqual(await pi.locator('#hist-install .install-tip').count(), 0, 'Not now hides the History tip');
+      await pi.click('[data-nav=account]');
+      await pi.click('#tab-account [data-act=install-cta]');
+      await pi.waitForSelector('.install-steps');
+      assert.match(await pi.textContent('.install-steps'), /Add to Home Screen/, 'Account opens the iPhone steps');
+      await shot(pi, 'install-account-sheet');
+      // After a send: first Not now waits for 3 more sends, the second is for good
+      const due = await pi.evaluate(() => {
+        const k = tipKey(), out = [];
+        localStorage.removeItem(k); out.push(sentTipDue());
+        installTipOff('sent'); out.push(sentTipDue());
+        countSendForTip(); countSendForTip(); out.push(sentTipDue());
+        countSendForTip(); out.push(sentTipDue());
+        installTipOff('sent'); countSendForTip(); out.push(sentTipDue(), localStorage.getItem(k));
+        localStorage.setItem(k, '1'); countSendForTip(); countSendForTip(); countSendForTip(); out.push(sentTipDue());
+        return out;
+      });
+      assert.deepStrictEqual(due, [true, false, false, true, false, 'done', true], 'after-send tip comes back once after 3 pickups');
+      await pi.reload();
+      await pi.waitForSelector('#view-app:not([hidden])');
+      await pi.click('[data-nav=history]');
+      await pi.waitForSelector('#hist-list .list');
+      assert.strictEqual(await pi.locator('#hist-install .install-tip').count(), 0, 'History Not now is remembered');
+      assert.deepStrictEqual(ei, [], 'no script errors from install tips');
+      await ci.close();
+      const fresh = { ...DATA, requests: {} };
+      const { page: pn, errors: en, ctx: cn } = await open(browser, base, { user: USER, data: fresh }, PHONE, IPHONE);
+      await pn.waitForSelector('#new-install .install-tip');
+      await shot(pn, 'install-new');
+      // Only on the first step of the guided form
+      assert.ok(await pn.isVisible('#new-install .install-tip'), 'New pickup tip on step 1');
+      assert.deepStrictEqual(en, [], 'no script errors on the first New pickup');
+      await cn.close();
+      // Not offered once it is installed (or in a browser that can't install)
+      const { page: pd, ctx: cd } = await open(browser, base, { user: USER, data: fresh });
+      await pd.waitForSelector('#view-app:not([hidden])');
+      assert.strictEqual(await pd.locator('.install-tip').count(), 0, 'no tips where the browser cannot install');
+      await cd.close();
     }
     // 2.3 home-screen shortcut "Repeat last" fills in the latest request
     {
