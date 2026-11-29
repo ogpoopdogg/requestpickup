@@ -1329,6 +1329,26 @@ body.desk main.app-main{padding-bottom:40px}
 <script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-check-compat.js"></script>
 <script>
+/* Opened with no signal and the Firebase files couldn't load (the home-screen app keeps only the page itself):
+   show the "Can't reach E&C" screen with Call dispatch, instead of the logo forever. Try again, or the signal
+   coming back, loads the page again. The app script below then stops at its first Firebase call. */
+if (typeof firebase === 'undefined') {
+  (function () {
+    var reload = function () { location.reload(); };
+    document.querySelectorAll('.screen').forEach(function (s) { s.hidden = s.id !== 'view-offline'; });
+    var lead = document.getElementById('offline-lead');
+    if (lead) lead.textContent = 'Check your signal or Wi-Fi, then try again.';
+    var call = document.getElementById('offline-call');
+    if (call) { call.href = 'tel:2047300945'; call.querySelector('span').textContent = 'Call dispatch (204) 730-0945'; call.hidden = false; }
+    var out = document.querySelector('#view-offline [data-act="signout"]');
+    if (out) out.parentNode.hidden = true;
+    var retry = document.querySelector('#view-offline [data-act="retry-load"]');
+    if (retry) { retry.removeAttribute('data-act'); retry.addEventListener('click', reload); }
+    window.addEventListener('online', reload);
+  })();
+}
+</script>
+<script>
 'use strict';
 
 /* =========================================================
@@ -1354,7 +1374,7 @@ firebase.initializeApp({
   databaseURL: 'https://eandccourier-36fcc-default-rtdb.firebaseio.com',
   projectId: 'eandccourier-36fcc',
   messagingSenderId: '1067680083511',
-  appId: '1:1067680083511:android:22d1eb3757302492bd19b2'
+  appId: PUSH_APP_ID // the Web app's ID (this page is the web app; App Check's web key needs it). Sign-ins are kept: they're saved by API key, not app ID
 });
 /* App Check (abuse protection): proves requests to the database come from this app, not a script.
    APPCHECK_SITE_KEY = the reCAPTCHA v3 site key registered for this site in Firebase console > App Check.
@@ -1408,6 +1428,7 @@ const S = {
   authMode: 'signin',
   sessionToken: 0,
   reqWidening: false, // History is loading requests from further back
+  anyEver: null, // the company has sent a request at any time (true/false), or not known yet
   online: null,
   themePref: (() => { try { const v = localStorage.getItem('ec_theme_pref'); return v === 'dark' || v === 'system' ? v : 'light'; } catch (e) { return 'light'; } })()
 };
@@ -1553,7 +1574,7 @@ function watchShopCalendar() {
 function shopClosedReason(ds) {
   const set = shopCal[ds];
   if (set && set.closed === false) return '';
-  if (set && set.closed) return String(set.note || '').trim() || 'the day';
+  if (set && set.closed) { const note = String(set.note || '').trim(); return note && !/^closed\.?$/i.test(note) ? note : 'the day'; } // dispatch saves "Closed" when no reason is typed
   const d = parseLocalDate(ds);
   if (d.getDay() === 0 || d.getDay() === 6) return 'the weekend';
   return shopHolidays(d.getFullYear())[ds] || '';
@@ -1598,7 +1619,7 @@ function afterHoursText() {
   const today = shopTodayStr(), hm = shopNowHM();
   const why = shopClosedReason(today);
   const when = () => `They\u2019ll see this request at ${fmtHM(OPEN_AT)} ${dayPhrase(nextOpenDay(today), today)}.`;
-  if (why) return `Dispatch is closed for ${why} (open weekdays, ${HOURS_TEXT}). ${when()}`;
+  if (why) return `Dispatch is closed ${why === 'the day' ? 'today' : `for ${why}`} (open weekdays, ${HOURS_TEXT}). ${when()}`;
   if (hm < OPEN_AT) return `Dispatch opens at ${fmtHM(OPEN_AT)}. They\u2019ll see this request then.`;
   if (hm >= CLOSE_AT) return `Dispatch is closed for the day (open ${HOURS_TEXT}). ${when()}`;
   return '';
@@ -2474,7 +2495,7 @@ function detachAll() { S.listeners.forEach((off) => { try { off(); } catch (e) {
 
 function resetSession() {
   detachAll();
-  Object.assign(S, { userDoc: {}, cid: null, company: null, members: {}, contacts: {}, requests: {}, reqLoaded: false, editingId: null, lastSent: null, delReq: null });
+  Object.assign(S, { userDoc: {}, cid: null, company: null, members: {}, contacts: {}, requests: {}, reqLoaded: false, editingId: null, lastSent: null, delReq: null, anyEver: null, latestDone: false });
   shopCal = {};
   S.sessionToken++;
   Object.assign(reqFeed, { mode: '', from: Infinity, off: null });
@@ -2695,8 +2716,21 @@ async function startRequests(cid, token) {
   let ready = false;
   try { ready = (await withTimeout(db.ref('config/history_keys_ready').once('value'), LOAD_TIMEOUT_MS)).val() === true; } catch (e) { ready = false; }
   if (token !== S.sessionToken || S.cid !== cid) return;
-  if (ready) feedFrom(cid, Math.min(Date.now() - RECENT_DAYS * 86400000, periodRange().from));
+  if (ready) { feedFrom(cid, Math.min(Date.now() - RECENT_DAYS * 86400000, periodRange().from)); findLatestEver(cid, token); }
   else feedAll(cid);
+}
+/* Only recent requests are loaded at first. If the company's newest request is older than that, load back to it,
+   so Repeat last, recent places and "before your first pickup" still know about it. S.anyEver: null = not known yet. */
+async function findLatestEver(cid, token) {
+  let snap = null;
+  try { snap = await db.ref('requests').orderByChild('company_created').startAt(`${cid}~`).endAt(`${cid}~9999999999999`).limitToLast(1).once('value'); } catch (e) { snap = null; }
+  if (token !== S.sessionToken || S.cid !== cid) return;
+  const latest = snap ? Object.values(snap.val() || {})[0] : null;
+  S.anyEver = snap ? !!latest : null;
+  if (latest && typeof latest.created_at === 'number' && latest.created_at < reqFeed.from && reqFeed.mode === 'key') { feedFrom(cid, latest.created_at); return; }
+  S.latestDone = true;
+  if (pendingGo === 'repeat' && S.reqLoaded && !Object.keys(S.requests).length) { pendingGo = ''; toast('There\u2019s no past request to repeat yet.', 'info'); }
+  renderNewInstall();
 }
 function swapFeed(off) {
   const old = reqFeed.off;
@@ -2722,8 +2756,7 @@ function feedFrom(cid, from) {
     onRequests(snap);
   }, (err) => {
     if (token !== S.sessionToken) return;
-    if (isPermissionError(err)) feedAll(cid); // rules not updated yet: load everything the old way
-    else requestsError(err);
+    requestsError(err);
   }));
 }
 // History period now reaches further back than what's loaded: load from there
@@ -3166,7 +3199,7 @@ function validateForm(d) {
   if (d.when === 'scheduled') {
     if (!d.scheduled_for) add('sched', 'Choose the pickup date.');
     else if (d.scheduled_for <= shopTodayStr() && !keptDate) add('sched', 'Choose a date after today, or pick As soon as possible.');
-    else if (shopClosedReason(d.scheduled_for) && !keptDate) add('sched', `Dispatch is closed that day (${shopClosedReason(d.scheduled_for)}). Pick a weekday that isn\u2019t a holiday.`);
+    else if (shopClosedReason(d.scheduled_for) && !keptDate) { const why = shopClosedReason(d.scheduled_for); add('sched', `Dispatch is closed that day${why === 'the day' ? '' : ` (${why})`}. Pick a weekday that isn\u2019t a holiday.`); }
   }
   if (!d.payment) add('pay', 'Choose prepaid or collect.');
   if (d.ready_after && d.closes_at && d.closes_at <= d.ready_after) add('closes-at', 'The closing time must be after the ready time.');
@@ -3769,9 +3802,7 @@ async function sendRequest(d, btn) {
         // ref_index/<number> = the request, in the same write: the database refuses a number that's already taken
         const key = db.ref('requests').push().key;
         const full = { ...rec, ref_no: refNo };
-        // Before the 28 Nov 2026 rules are published the database has no ref_index: then it's saved the old way
-        const saving = db.ref().update({ [`requests/${key}`]: full, [`ref_index/${refNo}`]: key })
-          .catch((e) => (isPermissionError(e) ? db.ref(`requests/${key}`).set(full) : Promise.reject(e)));
+        const saving = db.ref().update({ [`requests/${key}`]: full, [`ref_index/${refNo}`]: key });
         try { await withTimeout(saving, SEND_TIMEOUT_MS); break; } catch (e) {
           if (e.code === 'app/timeout') { wait(saving); return; }
           // Only a number taken in between is worth another try: anything else the database refuses would just burn numbers
@@ -3926,7 +3957,7 @@ function renderHistInstall() {
 function renderNewInstall() {
   const box = $('#new-install');
   if (!box) return;
-  const show = S.reqLoaded && !Object.keys(S.requests).length && placeTipOn('new');
+  const show = S.reqLoaded && !Object.keys(S.requests).length && (reqFeed.mode === 'all' || S.anyEver === false) && placeTipOn('new');
   box.innerHTML = show ? installTipHtml('new', 'Put it on your home screen', 'It opens like an app, so booking a pickup is one tap away.') : '';
 }
 function installTipOff(where) {
@@ -4408,7 +4439,9 @@ function onRequests(snap) {
   renderNewInstall();
   refreshSentSteps();
   if (firstLoad) applyLastPayment();
-  if (firstLoad && pendingGo) {
+  // Repeat last from the home screen: wait while an older request is still being looked for (findLatestEver)
+  const repeatWaits = pendingGo === 'repeat' && !Object.keys(data).length && reqFeed.mode === 'key' && !S.latestDone;
+  if (pendingGo && !repeatWaits && (firstLoad || pendingGo === 'repeat')) {
     const go = pendingGo;
     pendingGo = '';
     try { history.replaceState(history.state, '', location.pathname); } catch (e) { /* ignore */ }
@@ -4735,13 +4768,20 @@ function exportPrint() {
 window.addEventListener('afterprint', () => { $('#print-area').innerHTML = ''; });
 // Save to PDF: a real PDF file made on the phone (jsPDF, loaded the first time it's needed), downloaded straight away
 let pdfLib = null;
-function loadScript(src) {
-  return new Promise((ok, bad) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = bad; document.head.appendChild(el); });
+// integrity: the file's fingerprint, so a changed copy on the CDN is refused instead of run
+function loadScript(src, integrity) {
+  return new Promise((ok, bad) => {
+    const el = document.createElement('script');
+    if (integrity) { el.integrity = integrity; el.crossOrigin = 'anonymous'; }
+    el.src = src; el.onload = ok; el.onerror = bad;
+    document.head.appendChild(el);
+  });
 }
 function loadPdfLib() {
   if (!pdfLib) {
-    pdfLib = loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
-      .then(() => loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'))
+    // jsPDF 4.2.1 and jspdf-autotable 5.0.9, exactly as published on npm (fingerprints made from the npm files)
+    pdfLib = loadScript('https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js', 'sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3')
+      .then(() => loadScript('https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js', 'sha384-A77YsHWitrPuAj8E0AuB033EXzymUxIajnWKPzrrzqFoYYSCEpFennDUjMG2R1L3'))
       .then(() => window.jspdf.jsPDF)
       .catch((e) => { pdfLib = null; throw e; });
   }
@@ -5120,7 +5160,7 @@ async function removeMember(uid) {
 async function makeAdmin(uid) {
   const m = S.members[uid] || {};
   const who = m.name || m.email || 'them';
-  if (!(await confirmSheet({ title: `Make ${esc(who)} the admin?`, body: `${esc(who)} will manage the company: its name, join code and people. You stay in the company as a member.`, ok: 'Make admin' }))) return false;
+  if (!(await confirmSheet({ title: `Make ${who} the admin?`, body: `${esc(who)} will manage the company: its name, join code and people. You stay in the company as a member.`, ok: 'Make admin' }))) return false;
   try {
     await db.ref(`companies/${S.cid}`).update({ owner_uid: uid, [`members/${uid}/role`]: 'owner', [`members/${S.user.uid}/role`]: 'member' });
     toast(`${who} is now the admin.`, 'ok');
@@ -5149,7 +5189,7 @@ async function ownerLeave() {
       <div style="display:grid;gap:8px">${others.map(([uid, m]) => `<button class="btn btn-secondary block" type="button" data-act="leave-hand" data-uid="${esc(uid)}">${esc(m.name || m.email || 'Coworker')}</button>`).join('')}</div>`);
     return;
   }
-  if (!(await confirmSheet({ title: `Leave ${esc(S.company.name)}?`, body: 'You’re the only person in it. Its join code stops working, and its pickups stay in E&amp;C’s records. You can create a new profile or join another company after.', ok: 'Leave', danger: true }))) return;
+  if (!(await confirmSheet({ title: `Leave ${S.company.name}?`, body: 'You’re the only person in it. Its join code stops working, and its pickups stay in E&amp;C’s records. You can create a new profile or join another company after.', ok: 'Leave', danger: true }))) return;
   await finishLeave(true);
 }
 async function leaveAfterHandOver(uid) {
