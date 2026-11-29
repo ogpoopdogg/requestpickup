@@ -237,7 +237,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await page.click('.tab[data-nav=history]');
     await page.waitForSelector('#hist-list .row');
     assert.match(await page.textContent('#hist-list .row .sr-only'), / to /);
-    assert.ok(await page.locator('#hist-list .row-repeat').count() >= 3, 'Repeat on every row');
+    assert.strictEqual(await page.locator('#hist-list [data-act=repeat]').count(), 0, 'Repeat only inside a pickup, not on the rows');
     assert.match(await page.textContent('#hist-list'), /Seen/);
     assert.doesNotMatch(await page.textContent('#hist-list'), /Submitted by/, 'no "Submitted by" when one person uses the profile');
     // A reply from dispatch: a chip on the row, and the thread in the request
@@ -549,8 +549,9 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.match(await pg.textContent('#sched-err'), /closed that day \(the weekend\)/);
       // Repeat from History lands on Check and send
       await pg.click('.tab[data-nav=history]');
-      await pg.waitForSelector('#hist-list .row-repeat');
-      await pg.click('#hist-list .row-repeat >> nth=0');
+      await pg.click('#hist-list .row >> nth=0');
+      await pg.waitForSelector('#sheet-body [data-detail] [data-act=repeat]');
+      await pg.click('#sheet-body [data-detail] [data-act=repeat]');
       // The half-filled pickup on New isn't replaced without asking
       await pg.waitForSelector('#sheet-body [data-confirm="1"]');
       assert.match(await pg.textContent('#sheet-title'), /Replace what/);
