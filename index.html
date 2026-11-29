@@ -475,6 +475,16 @@ button.ticket-no{display:block;padding:0;border:0;background:none;color:inherit;
 .chip-btn[aria-pressed=true],#hist-status .chip-btn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 @media (max-width:389px){#hist-status{width:100%}#hist-status .chip-btn{flex:1 1 auto;padding:0 4px;font-size:12px}}
 .custom-range{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
+/* Import contacts: numbered steps */
+.imp-steps{margin:0;padding:0;list-style:none;counter-reset:st;display:grid;gap:10px}
+.imp-steps li{position:relative;padding-left:34px;line-height:1.4;counter-increment:st}
+.imp-steps li::before{content:counter(st);position:absolute;left:0;top:-1px;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-size:13px;font-weight:800}
+.imp-steps small{display:block;color:var(--ink-2);font-size:13px;margin-top:2px}
+/* Export sheet: Print and Save to PDF side by side */
+.ex-count{margin:10px 0 4px;font-weight:600}
+.ex-note{margin:0 0 4px}
+.ex-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.ex-btns .btn{width:100%}
 .hist-summary{font-size:13px;font-weight:650;color:var(--ink-2);margin:4px 2px 6px}
 .month{position:sticky;top:calc(var(--safe-t) + 48px);z-index:2;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;font-stretch:100%;color:var(--ink-2);margin:10px 0 0;padding:6px 2px;background:var(--bg)}
 .month::after{content:'';flex:1;height:1px;background:var(--line)}
@@ -932,6 +942,7 @@ body.desk main.app-main{padding-bottom:40px}
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
   <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
@@ -1212,7 +1223,6 @@ body.desk main.app-main{padding-bottom:40px}
     <section id="tab-history" data-tab="history" hidden>
       <div class="page-head">
         <div><h1>History</h1></div>
-        <button class="btn btn-secondary sm btn-copy" type="button" data-act="repeat" id="hist-repeat-latest" title="Fills in your most recent request again" hidden><svg class="i sm"><use href="#i-repeat"/></svg><span class="lbl">Repeat last</span></button>
         <button class="btn btn-secondary sm" type="button" data-act="export"><svg class="i sm"><use href="#i-download"/></svg>Export</button>
       </div>
       <div id="hist-install"></div>
@@ -2705,9 +2715,9 @@ function feedFrom(cid, from) {
   }));
 }
 // History period now reaches further back than what's loaded: load from there
-function widenRequests() {
+function widenRequests(h = S.hist) {
   if (reqFeed.mode !== 'key' || !S.cid) return;
-  const { from } = periodRange();
+  const { from } = periodRange(h);
   if (from < reqFeed.from) feedFrom(S.cid, from);
 }
 
@@ -4216,6 +4226,16 @@ function contactsFromCsv(text) {
   });
   return out;
 }
+// Import: short steps first (only after the button is pressed), then pick the file
+function openImportHelp() {
+  openSheet('Import contacts', `<ol class="imp-steps">
+      <li>Put your contacts in a spreadsheet (Excel or Google Sheets).</li>
+      <li>Top row: <b>Name</b>, <b>Address</b>. Add <b>City</b>, <b>Phone</b>, <b>Email</b> if you have them.</li>
+      <li>Save it as <b>CSV</b>.<small>Excel: File › Save As › CSV. Google Sheets: File › Download › CSV.</small></li>
+      <li>Tap <b>Choose file</b> and pick it.</li>
+    </ol>
+    <button class="btn btn-primary block" type="button" data-act="contact-import-pick" style="margin-top:14px">${icon('download', 'sm')}Choose file</button>`);
+}
 async function importContactsFile(file) {
   if (!file) return;
   let text;
@@ -4403,8 +4423,7 @@ function updateHistoryDot() {
 }
 function markHistorySeen() { setSeen(Date.now()); }
 
-function periodRange() {
-  const h = S.hist;
+function periodRange(h = S.hist) {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth();
@@ -4414,7 +4433,9 @@ function periodRange() {
   let phrase = 'in total';
   const monthName = (d) => d.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
   switch (h.period) {
+    case '7': from = addDays(now, -6); label = 'Last 7 days'; phrase = 'in the last 7 days'; break;
     case '30': from = addDays(now, -29); label = 'Last 30 days'; phrase = 'in the last 30 days'; break;
+    case '90': from = addDays(now, -89); label = 'Last 90 days'; phrase = 'in the last 90 days'; break;
     case 'month': from = new Date(y, m, 1); label = monthName(from); phrase = `in ${label}`; break;
     case 'lastmonth': from = new Date(y, m - 1, 1); to = new Date(y, m, 1); label = monthName(from); phrase = `in ${label}`; break;
     case 'year': from = new Date(y, 0, 1); label = `${y} to date`; phrase = `in ${y} so far`; break;
@@ -4428,16 +4449,16 @@ function periodRange() {
   if (from) from = new Date(from.getFullYear(), from.getMonth(), from.getDate());
   return { from: from ? from.getTime() : -Infinity, to: to ? to.getTime() : Infinity, label, phrase };
 }
-function filteredRequests() {
-  const { from, to } = periodRange();
-  const q = S.hist.q.toLowerCase().trim().replace(/^#/, '');
+function filteredRequests(h = S.hist) {
+  const { from, to } = periodRange(h);
+  const q = h.q.toLowerCase().trim().replace(/^#/, '');
   return Object.entries(S.requests)
     .map(([id, r]) => ({ id, ...r }))
     .filter((r) => {
       const t = r.created_at || 0;
       if (t < from || t >= to) return false;
-      if (S.hist.status !== 'all' && r.status !== S.hist.status) return false;
-      if (S.hist.user !== 'all' && r.customer_uid !== S.hist.user) return false;
+      if (h.status !== 'all' && r.status !== h.status) return false;
+      if (h.user !== 'all' && r.customer_uid !== h.user) return false;
       if (q) {
         const hay = [r.ref_no, r.pickup && r.pickup.name, r.pickup && r.pickup.address, r.delivery && r.delivery.name, r.delivery && r.delivery.address,
           r.po, r.notes, r.items_text, r.item_details, r.requested_by && r.requested_by.name].join(' ').toLowerCase();
@@ -4481,14 +4502,12 @@ function renderUserFilter() {
   sel.hidden = list.length < 2;
 }
 function renderHistory() {
+  renderExportCount();
   const box = $('#hist-list');
   if (!box || !S.cid) return;
   if (!S.reqLoaded) { box.innerHTML = '<p class="muted">Loading\u2026</p>'; return; }
   const total = Object.keys(S.requests).length;
   renderUserFilter();
-  const latest = Object.keys(S.requests).reduce((best, k) => (!best || (S.requests[k].created_at || 0) > (S.requests[best].created_at || 0) ? k : best), null);
-  $('#hist-repeat-latest').hidden = !latest;
-  if (latest) $('#hist-repeat-latest').dataset.id = latest;
   updateCopyButtons();
   const list = filteredRequests();
   const { phrase } = periodRange();
@@ -4593,24 +4612,63 @@ function openDetail(id, refresh) {
 }
 
 /* ---------- Exports ---------- */
-function exportName(ext) {
-  const { from, to } = periodRange();
+function exportName(ext, h = S.hist) {
+  const { from, to } = periodRange(h);
   const a = Number.isFinite(from) ? localDateStr(new Date(from)) : 'start';
   const b = Number.isFinite(to) ? localDateStr(addDays(new Date(to), -1)) : todayStr();
   const co = ((S.company && S.company.name) || 'company').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
   return `EC-Courier_${co}_${a}_to_${b}.${ext}`;
 }
+/* Export: pick the days first (a dropdown), then Print, Save to PDF, or a spreadsheet.
+   Status, person and search filters from the History page still apply. */
+const EXPORT_PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['year', 'This year'], ['all', 'All time'], ['custom', 'Pick dates']];
+var EX = null; // (var: History can draw before this line runs) the export's own filters: a copy of History's, with its own days
+const exportList = () => filteredRequests(EX);
 function openExport() {
-  const list = filteredRequests();
-  const { label } = periodRange();
-  if (!list.length) { toast('There are no requests in this view to export. Change the filters first.', 'error'); return; }
-  openSheet('Export history', `
-    <p class="muted" style="margin-bottom:18px">${list.length} ${list.length === 1 ? 'request' : 'requests'} in the current view (${esc(label)}${S.hist.status !== 'all' ? ', filtered by status' : ''}${S.hist.q ? ', filtered by search' : ''}).</p>
-    <div style="display:grid;gap:10px">
-      <button class="btn btn-primary block" type="button" data-act="export-csv">${icon('download', 'sm')}Spreadsheet (CSV for Excel)</button>
-      <button class="btn btn-secondary block" type="button" data-act="export-pdf">${icon('download', 'sm')}Statement (print or save as PDF)</button>
+  EX = { ...S.hist };
+  if (!EXPORT_PERIODS.some(([v]) => v === EX.period)) EX.period = '30';
+  if (EX.period === 'custom' && !EX.from) { EX.from = localDateStr(addDays(new Date(), -29)); EX.to = todayStr(); }
+  const extra = [S.hist.status !== 'all' ? 'status' : '', S.hist.user !== 'all' ? 'person' : '', S.hist.q ? 'search' : ''].filter(Boolean);
+  openSheet('Export', `<div data-export>
+    <div class="field"><label for="ex-period">Which days?</label>
+      <select id="ex-period">${EXPORT_PERIODS.map(([v, l]) => `<option value="${v}"${v === EX.period ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="custom-range" id="ex-custom"${EX.period === 'custom' ? '' : ' hidden'}>
+      <div class="field"><label for="ex-from">From</label><input id="ex-from" type="date" value="${esc(EX.from)}" max="${esc(todayStr())}"></div>
+      <div class="field"><label for="ex-to">To</label><input id="ex-to" type="date" value="${esc(EX.to)}" max="${esc(todayStr())}"></div>
     </div>
-    <p class="hint" style="margin-top:14px">For a PDF, choose Save as PDF as the printer.</p>`);
+    <p class="muted ex-count" id="ex-count"></p>
+    ${extra.length ? `<p class="hint ex-note">Your History ${extra.join(' and ')} filter is used too.</p>` : ''}
+    <div class="ex-btns">
+      <button class="btn btn-primary" type="button" data-act="export-print">${icon('print', 'sm')}<span>Print</span></button>
+      <button class="btn btn-primary" type="button" data-act="export-pdf">${icon('download', 'sm')}<span>Save to PDF</span></button>
+    </div>
+    <button class="btn btn-secondary block" type="button" data-act="export-csv" style="margin-top:8px">${icon('download', 'sm')}Spreadsheet (CSV for Excel)</button>
+  </div>`, (body) => {
+    $('#ex-period', body).addEventListener('change', (e) => {
+      EX.period = e.target.value;
+      if (EX.period === 'custom' && !EX.from) { EX.from = localDateStr(addDays(new Date(), -29)); EX.to = todayStr(); $('#ex-from').value = EX.from; $('#ex-to').value = EX.to; }
+      $('#ex-custom').hidden = EX.period !== 'custom';
+      widenRequests(EX); // older days than are loaded: load them (the count updates when they come)
+      renderExportCount();
+    });
+    const dates = () => {
+      EX.from = $('#ex-from').value;
+      EX.to = $('#ex-to').value;
+      if (EX.from && EX.to && EX.from > EX.to) { [EX.from, EX.to] = [EX.to, EX.from]; $('#ex-from').value = EX.from; $('#ex-to').value = EX.to; }
+      widenRequests(EX);
+      renderExportCount();
+    };
+    $('#ex-from', body).addEventListener('change', dates);
+    $('#ex-to', body).addEventListener('change', dates);
+    renderExportCount();
+  });
+}
+function renderExportCount() {
+  const box = $('#sheet-body [data-export]');
+  if (!box || !EX) return;
+  const n = exportList().length;
+  $('#ex-count', box).textContent = S.reqWidening ? 'Loading older requests…' : `${n} ${n === 1 ? 'request' : 'requests'} · ${periodRange(EX).label}`;
+  $$('[data-act^=export-]', box).forEach((b) => { b.disabled = !n || S.reqWidening; });
 }
 function csvCell(v) {
   let s = String(v == null ? '' : v);
@@ -4619,7 +4677,7 @@ function csvCell(v) {
 }
 const statusWord = (r) => STATUS_SHORT[statusKey(r)];
 function exportCsv() {
-  const list = filteredRequests();
+  const list = exportList();
   const head = ['Request #', 'Submitted', 'Scheduled for', 'Status', 'Requested by', 'Pickup', 'Pickup address', 'Pickup city', 'Pickup phone', 'Pickup email',
     'Delivery', 'Delivery address', 'Delivery city', 'Delivery phone', 'Delivery email', 'Items', 'Item details', 'Payment', 'PO / reference', 'Driver notes', 'Dispatched'];
   const rows = list.map((r) => {
@@ -4634,7 +4692,7 @@ function exportCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = exportName('csv');
+  a.download = exportName('csv', EX);
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -4642,9 +4700,9 @@ function exportCsv() {
   closeSheet();
   toast(`Downloaded ${list.length} ${list.length === 1 ? 'request' : 'requests'}.`, 'ok');
 }
-function exportPdf() {
-  const list = filteredRequests();
-  const { label } = periodRange();
+function exportPrint() {
+  const list = exportList();
+  const { label } = periodRange(EX);
   const counts = { prepaid: 0, collect: 0, cancelled: 0, removed: 0 };
   list.forEach((r) => { if (r.status === 'cancelled' || r.status === 'removed') counts[r.status]++; else counts[r.payment === 'collect' ? 'collect' : 'prepaid']++; });
   const leg = (L) => (L && (L.name || L.address) ? `<b>${esc(L.name)}</b><br>${esc(L.address)}` : 'Not specified');
@@ -4662,6 +4720,63 @@ function exportPdf() {
   setTimeout(() => window.print(), 250);
 }
 window.addEventListener('afterprint', () => { $('#print-area').innerHTML = ''; });
+// Save to PDF: a real PDF file made on the phone (jsPDF, loaded the first time it's needed), downloaded straight away
+let pdfLib = null;
+function loadScript(src) {
+  return new Promise((ok, bad) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = bad; document.head.appendChild(el); });
+}
+function loadPdfLib() {
+  if (!pdfLib) {
+    pdfLib = loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      .then(() => loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'))
+      .then(() => window.jspdf.jsPDF)
+      .catch((e) => { pdfLib = null; throw e; });
+  }
+  return pdfLib;
+}
+// The PDF's built-in font only knows plain letters: curly quotes, dashes and the like become plain ones
+const pdfText = (v) => String(v == null ? '' : v).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/·/g, '-').replace(/…/g, '...').replace(/[^\x09\x0a\x0d\x20-\x7e\xa0-\xff]/g, '');
+async function exportPdf() {
+  const list = exportList();
+  if (!list.length) return;
+  const btn = $('#sheet-body [data-act=export-pdf]');
+  const say = (t) => { if (btn) { btn.disabled = t !== 'Save to PDF'; $('span', btn).textContent = t; } };
+  say('Making PDF…');
+  let JsPDF;
+  try { JsPDF = await loadPdfLib(); } catch (e) {
+    say('Save to PDF');
+    toast('Couldn’t make the PDF. Check your internet, or use Print and pick Save as PDF.', 'error', 6000);
+    return;
+  }
+  const { label } = periodRange(EX);
+  const counts = { prepaid: 0, collect: 0, cancelled: 0, removed: 0 };
+  list.forEach((r) => { if (r.status === 'cancelled' || r.status === 'removed') counts[r.status]++; else counts[r.payment === 'collect' ? 'collect' : 'prepaid']++; });
+  const doc = new JsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
+  const W = doc.internal.pageSize.getWidth();
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.text('E&C Courier - Request statement', 36, 44);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text(pdfText((S.company && S.company.name) || ''), 36, 62);
+  doc.text(pdfText(`Period: ${label}`), W - 36, 48, { align: 'right' });
+  doc.text(pdfText(`Made ${fmtDateTime(Date.now())}`), W - 36, 62, { align: 'right' });
+  const leg = (L) => (L && (L.name || L.address) ? `${L.name || ''}\n${L.address || ''}`.trim() : 'Not specified');
+  doc.autoTable({
+    startY: 76,
+    head: [['#', 'Submitted', 'Pickup', 'Delivery', 'Items', 'Payment', 'PO / ref', 'Status']],
+    body: list.map((r) => [r.ref_no, `${r.created_at ? stamp(r.created_at) : ''}${r.when === 'scheduled' && r.scheduled_for ? `\nFor ${r.scheduled_for}` : ''}`, leg(r.pickup), leg(r.delivery),
+      [r.items_text, r.item_details].filter(Boolean).join(', '), r.payment === 'collect' ? 'Collect' : 'Prepaid', r.po || '', statusWord(r)].map(pdfText)),
+    styles: { fontSize: 8.5, cellPadding: 4, valign: 'top' },
+    headStyles: { fillColor: [17, 17, 17], textColor: [255, 209, 0] },
+    columnStyles: { 0: { cellWidth: 40 }, 1: { cellWidth: 92 }, 5: { cellWidth: 52 }, 7: { cellWidth: 70 } },
+    margin: { left: 36, right: 36 }
+  });
+  doc.text(pdfText(`${list.length} requests: ${counts.prepaid} prepaid, ${counts.collect} collect, ${counts.cancelled} cancelled${counts.removed ? `, ${counts.removed} removed by dispatch` : ''}.`), 36, doc.lastAutoTable.finalY + 20);
+  doc.save(exportName('pdf', EX));
+  closeSheet();
+  toast(`Saved a PDF of ${list.length} ${list.length === 1 ? 'request' : 'requests'}.`, 'ok');
+}
 
 /* =========================================================
    Phone alerts
@@ -5215,8 +5330,10 @@ document.addEventListener('click', async (e) => {
     case 'export': openExport(); break;
     case 'export-csv': exportCsv(); break;
     case 'export-pdf': exportPdf(); break;
+    case 'export-print': exportPrint(); break;
     case 'contact-new': openContactEditor(null); break;
-    case 'contact-import': $('#contacts-file').click(); break;
+    case 'contact-import': openImportHelp(); break;
+    case 'contact-import-pick': $('#contacts-file').click(); break;
     case 'contact-edit': openContactEditor(id); break;
     case 'edit-profile': openProfileEditor(); break;
     case 'edit-company': openCompanyEditor(); break;
