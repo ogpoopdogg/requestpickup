@@ -251,7 +251,7 @@ p{margin:0}
 .auth-switch::before{content:'';position:absolute;left:0;right:0;top:-13px;height:1px;background:var(--line)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px}
 #recaptcha-host:empty{display:none}
-.shop-status .send-anyway{display:block;margin-top:2px;font-weight:500}
+.shop-status .send-anyway{display:block;margin-top:1px;font-weight:500}
 /* The reCAPTCHA badge sits under the form, centred, instead of pinned half off the right edge */
 #recaptcha-host{display:flex;justify-content:center;margin-top:16px;max-width:100%;overflow:hidden}
 #recaptcha-host .grecaptcha-badge{margin:0 auto;box-shadow:none!important}
@@ -833,9 +833,10 @@ html{scroll-padding-bottom:calc(var(--nav-h) + var(--safe-b) + 84px)}
   .tchip span{min-width:0;padding:0 6px}
 }
 /* Open or closed right now */
-.shop-status{display:flex;align-items:center;gap:9px;margin:0 0 10px;font-size:15px;font-weight:650;color:var(--ink-2)}
+.shop-status{display:flex;align-items:flex-start;gap:9px;margin:0 0 10px;font-size:15px;line-height:1.4;font-weight:650;color:var(--ink-2)}
 .shop-status:empty{display:none}
-.shop-status .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--ink-3)}
+/* The dot sits in the top-left corner, beside the first line, not halfway down a two-line notice */
+.shop-status .dot{flex:none;width:10px;height:10px;margin-top:5px;border-radius:50%;background:var(--ink-3)}
 .shop-status.open .dot{background:var(--ok);box-shadow:0 0 0 4px var(--ok-bg)}
 .shop-status.closed .dot{background:var(--danger);box-shadow:0 0 0 4px var(--danger-bg)}
 .shop-status b{color:var(--ink)}
@@ -1548,18 +1549,17 @@ function dayPhrase(ds, today) {
 function shopStatus() {
   const today = shopTodayStr(), hm = shopNowHM();
   const why = shopClosedReason(today);
-  const next = () => `Opens ${dayPhrase(nextOpenDay(today), today)} at ${fmtHM(OPEN_AT)}.`;
-  if (why) return { open: false, html: `Dispatch is closed for ${esc(why)}. ${esc(next())}` };
-  if (hm < OPEN_AT) return { open: false, html: `Dispatch opens at <b>${fmtHM(OPEN_AT)}</b> today.` };
-  if (hm >= CLOSE_AT) return { open: false, html: `Dispatch is closed for the day. ${esc(next())}` };
+  // Short: "Closed until 6:30 am tomorrow". A holiday or a day dispatch closed keeps its name.
+  const until = () => `until ${fmtHM(OPEN_AT)} ${dayPhrase(nextOpenDay(today), today)}`;
+  const named = why && why !== 'the day' && why !== 'the weekend' ? ` for ${esc(why)}` : '';
+  if (why) return { open: false, html: `<b>Closed${named} ${esc(until())}.</b>` };
+  if (hm < OPEN_AT) return { open: false, html: `<b>Opens at ${fmtHM(OPEN_AT)} today.</b>` };
+  if (hm >= CLOSE_AT) return { open: false, html: `<b>Closed ${esc(until())}.</b>` };
   return { open: true, html: `Dispatch is open, <b>until ${fmtHM(CLOSE_AT)}</b>` };
 }
-// While dispatch is closed: a pickup can still be sent now, and when dispatch will see it
+// While dispatch is closed: a pickup can still be sent now, and dispatch sees it when they open
 function sendAnywayText() {
-  const today = shopTodayStr(), hm = shopNowHM();
-  const opensToday = !shopClosedReason(today) && hm < OPEN_AT;
-  const when = opensToday ? `at ${fmtHM(OPEN_AT)} today` : `when they open at ${fmtHM(OPEN_AT)} ${dayPhrase(nextOpenDay(today), today)}`;
-  return `<span class="send-anyway"><b>You can still send a pickup now.</b> Dispatch will see it ${esc(when)}.</span>`;
+  return '<span class="send-anyway">You can still send a pickup. We\u2019ll see it then.</span>';
 }
 function renderShopStatus() {
   const el = $('#shop-status');
