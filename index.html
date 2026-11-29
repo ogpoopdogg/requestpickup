@@ -2712,7 +2712,21 @@ function enterApp(cid, company) {
   renderAccount();
   renderContacts();
   offerDraft();
+  resumeAfterUpdate();
   retireOtherPush().then(refreshPushToken);
+}
+/* After the app updated itself while open (see "Updates while the app stays open" at the end):
+   back to the same tab, and a half-filled pickup comes back on the same step */
+function resumeAfterUpdate() {
+  let r = null;
+  try { r = JSON.parse(sessionStorage.getItem('ec_update_resume') || 'null'); sessionStorage.removeItem('ec_update_resume'); } catch (e) { return; }
+  if (!r || Date.now() - (r.at || 0) > 5 * 60000) return;
+  if (r.draft && readDraft()) {
+    restoreDraft();
+    if (r.step >= 1 && r.step <= STEPS) { S.step = r.step; renderStep(); }
+  }
+  if (['history', 'contacts', 'messages', 'account'].includes(r.tab) && !pendingGo) switchTab(r.tab);
+  toast('App updated to the newest version.', 'ok', 3000);
 }
 
 /* Request history feed.
@@ -5492,50 +5506,172 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { up
 renderItems();
 </script>
 <script>
-  // Keep the installed app on the latest version: register the service worker with HTTP caching of sw.js turned off,
-  // and check for a newer service worker every time the app is brought back to the front.
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      // When a new service worker takes over (an update was published), reload once so the new version shows.
-      // Skipped on a first install (nothing to update from) and while someone is filling in the form or has a sheet open;
-      // in that case the new version loads the next time they open the app.
-      const hadController = !!navigator.serviceWorker.controller;
-      let reloaded = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || reloaded) return;
-        let busy = false;
-        try { busy = (typeof formIsDirty === 'function' && formIsDirty()) || (typeof layers !== 'undefined' && layers.length > 0) || S.sending || msgDraftOpen(); } catch (e) { busy = false; }
-        if (busy) return;
-        reloaded = true;
-        window.location.reload();
-      });
-      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
-      }).catch((err) => console.log('Service worker registration failed', err));
-    });
-  }
-  /* An app left open in the background (phones keep it for days) checks whether a newer version was published
-     each time it comes back to the front, and reloads into it, but never while something is half done:
-     a filled-in form, an open sheet, or a send in progress. Then it waits for the next time. */
-  (function updateCheck() {
-    let base = null, pending = false, last = 0;
+  /* =========================================================
+     Updates while the app stays open
+     Phones keep the app open for days, so it doesn't wait to be closed and reopened. It looks for a newly
+     published version when it starts, every 3 minutes while it's on screen, each time it comes back to the
+     front and when the internet comes back. A tiny header check (HEAD) comes first; the page itself is only
+     downloaded when that changes, and it only counts as new when its content really differs.
+     A new version is put in place:
+       - in the background, a few seconds after the app is left (nobody sees it),
+       - when the app comes back to the front, before anything is tapped,
+       - on screen, after 30 s with no taps, scrolling or typing (it says "Updating the app…" first),
+       - or straight away from the "Update" button on the notice.
+     Never while something is half done: a sheet or pop-up open, a message being typed, a send in progress,
+     a sent pickup being edited, or the cursor in any box. A half-filled new pickup is saved as a draft and put
+     back (same step) after the update, but that only happens by itself when the app was left for 30 minutes.
+     After an update the app reopens on the same tab.
+     ========================================================= */
+  (function appUpdates() {
+    const RESUME_KEY = 'ec_update_resume';
+    const LOADED_URL = location.href.split('#')[0];
+    const EVERY = 3 * 60000, QUIET = 30000, DRAFT_AWAY = 30 * 60000;
+    let resume = null;
+    try { resume = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null'); } catch (e) { resume = null; }
+    if (resume && Date.now() - (resume.at || 0) > 5 * 60000) resume = null;
+    // Right after an update, this page is the version it reloaded into
+    let base = resume && resume.hash && !String(resume.hash).startsWith('sw.') ? resume.hash : null;
+    let stampSeen = null, lastCheck = 0, lastFull = 0, checking = false, pending = '', applying = false;
+    let lastTouch = Date.now(), hiddenAt = document.hidden ? Date.now() : 0, settleTimer = 0, noticed = false;
+
+    const hashOf = (t) => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); } return `${(h >>> 0).toString(36)}.${t.length}`; };
+    // HEAD isn't handled by sw.js, so it always reaches the website
     const stamp = () => fetch('index.html', { method: 'HEAD', cache: 'no-store' })
       .then((r) => (r.ok ? r.headers.get('etag') || r.headers.get('last-modified') || '' : '')).catch(() => '');
-    const busy = () => { try { return formIsDirty() || layers.length > 0 || S.sending || msgDraftOpen(); } catch (e) { return true; } };
-    const check = async () => {
-      if (Date.now() - last < 5 * 60000) return;
-      last = Date.now();
-      const v = await stamp();
-      if (!v) return;
-      if (base === null) { base = v; return; }
-      if (v !== base) pending = true;
-      if (pending && !busy()) location.reload();
-    };
-    setTimeout(check, 4000);
+    const pageText = (r) => (r && r.ok ? r.text() : '');
+    // The ?update-check= address is never among sw.js's saved copies, so this always comes from the website
+    const latest = () => fetch(`index.html?update-check=${Date.now()}`, { cache: 'no-store' }).then(pageText).catch(() => '');
+    // The version on screen: sw.js keeps a copy of the page it served; without one, ask the website
+    async function current() {
+      try {
+        if (window.caches && navigator.serviceWorker && navigator.serviceWorker.controller) {
+          const t = await caches.match(LOADED_URL).then(pageText);
+          if (t && t.includes('</html>')) return hashOf(t);
+        }
+      } catch (e) { /* fall through */ }
+      const t = await latest();
+      return t && t.includes('</html>') ? hashOf(t) : null;
+    }
+
+    async function check(force) {
+      if (pending || checking || applying || navigator.onLine === false) return;
+      if (!force && Date.now() - lastCheck < 60000) return;
+      checking = true;
+      lastCheck = Date.now();
+      try {
+        if (base === null) base = await current();
+        if (base === null) return;
+        const s = await stamp();
+        if (s) {
+          if (stampSeen === null) { stampSeen = s; return; } // first look: just remember it
+          if (s === stampSeen) return; // nothing published since the last look
+        } else if (Date.now() - lastFull < 15 * 60000) return; // no header to go by: download at most every 15 min
+        lastFull = Date.now();
+        const t = await latest();
+        if (!t || !t.includes('</html>')) return;
+        if (s) stampSeen = s;
+        const h = hashOf(t);
+        if (h !== base) { pending = h; settle(); }
+      } finally { checking = false; }
+    }
+
+    // '' = free to update, 'view' = wait until the app is left, 'form' = a half-filled new pickup, 'hard' = never by itself
+    function busy() {
+      try {
+        if (S.sending || layers.length > 0 || msgDraftOpen()) return 'hard';
+        const a = document.activeElement;
+        if (a && a.matches && a.matches('input,textarea,select,[contenteditable="true"]')) return 'hard';
+        if ($('#view-app').hidden) {
+          const v = ['auth', 'verify', 'onboard'].find((x) => !$('#view-' + x).hidden);
+          return v && $$(`#view-${v} input`).some((i) => i.type !== 'checkbox' && i.type !== 'radio' && i.type !== 'hidden' && i.value.trim()) ? 'hard' : '';
+        }
+        if (formIsDirty()) return S.editingId ? 'hard' : 'form';
+        if (S.tab === 'new' && !$('#sent-wrap').hidden) return 'view'; // the "sent" confirmation stays until they leave
+        return '';
+      } catch (e) { return 'hard'; }
+    }
+
+    function apply() {
+      if (applying || !pending) return;
+      const b = busy();
+      if (b === 'hard') return;
+      applying = true;
+      clearInterval(settleTimer);
+      const r = { hash: pending, at: Date.now() };
+      try {
+        if (S.cid && !$('#view-app').hidden) {
+          r.tab = S.tab;
+          if (b === 'form') { saveDraftNow(); r.draft = 1; r.step = S.step; }
+        }
+      } catch (e) { /* reload anyway */ }
+      try { sessionStorage.setItem(RESUME_KEY, JSON.stringify(r)); } catch (e) { /* private mode */ }
+      location.reload();
+    }
+
+    function settle() {
+      clearInterval(settleTimer);
+      if (!pending || applying) return;
+      const step = () => {
+        const b = busy();
+        if (document.hidden) {
+          const away = Date.now() - hiddenAt;
+          if ((b === '' || b === 'view') && away > 3000) apply();
+          else if (b === 'form' && away > DRAFT_AWAY) apply();
+          return;
+        }
+        if (!noticed && b !== 'hard') {
+          noticed = true;
+          try {
+            toast('A new version of the app is ready.', 'info', 15000, { label: 'Update', run: () => {
+              if (busy() === 'hard') toast('Finish what you’re doing first. The app updates by itself after.', 'info', 5000); else apply();
+            } });
+          } catch (e) { /* no toast yet */ }
+        }
+        if (b === '' && Date.now() - lastTouch > QUIET) {
+          clearInterval(settleTimer);
+          try { toast('Updating the app…', 'info', 3000); } catch (e) { /* ignore */ }
+          setTimeout(() => { if (busy() === '' && Date.now() - lastTouch > 1500) apply(); else settle(); }, 900);
+        }
+      };
+      settleTimer = setInterval(step, 2000);
+      step();
+    }
+
+    const touched = () => { lastTouch = Date.now(); };
+    ['pointerdown', 'keydown', 'input', 'wheel', 'touchmove'].forEach((ev) => document.addEventListener(ev, touched, { capture: true, passive: true }));
+    window.addEventListener('scroll', touched, { passive: true });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
-      if (pending && !busy()) location.reload(); else check();
+      if (document.hidden) { hiddenAt = Date.now(); if (pending) settle(); return; }
+      if (!pending) { check(); return; }
+      // Back at the front: update before they start anything (a half-filled pickup only after a long time away)
+      const b = busy(), away = hiddenAt ? Date.now() - hiddenAt : 0;
+      if (b === '' || b === 'view' || (b === 'form' && away > DRAFT_AWAY)) apply();
+      else { lastTouch = Date.now(); settle(); }
     });
+    window.addEventListener('online', () => check(true));
+    window.addEventListener('focus', () => check());
+    setTimeout(() => check(true), 4000);
+    setInterval(() => { if (!document.hidden) check(true); }, EVERY);
+
+    // The service worker (sw.js): a new one takes over open windows straight away (skipWaiting + clients.claim),
+    // and the page then follows the same rules as above instead of reloading at once.
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        const hadController = !!navigator.serviceWorker.controller;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController || pending) return; // a first install has nothing to update from
+          pending = `sw.${Date.now()}`;
+          settle();
+        });
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+          if (!reg) return;
+          const swCheck = () => reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => { if (!document.hidden) swCheck(); });
+          setInterval(() => { if (!document.hidden) swCheck(); }, 30 * 60000);
+        }).catch((err) => console.log('Service worker registration failed', err));
+      });
+    }
+    window.__ecUpdate = { check: () => check(true), state: () => ({ base, pending, stampSeen, busy: busy(), lastTouch }) }; // for tests
   })();
 </script>
 </body>
