@@ -723,14 +723,11 @@ html{scroll-padding-bottom:calc(var(--nav-h) + var(--safe-b) + 84px)}
 .install-tip .btn-ghost{color:#cfcfcf}
 .install-tip .btn-ghost:not(:disabled):hover{background:rgba(255,255,255,.1);color:#fff}
 @media (prefers-reduced-motion: reduce){.install-tip .cta-ic::after{animation:none}}
-/* ---------- Repeat on every History row ---------- */
+/* ---------- History rows (Repeat lives inside a pickup's details, not on the row) ---------- */
 .row-wrap{position:relative;border-top:1px solid var(--line)}
 .row-wrap:first-child{border-top:0}
 .row-wrap>.row{border-top:0}
-.row-foot{display:block;padding-right:92px}
-.row-repeat{position:absolute;right:8px;bottom:8px;display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:0 11px;border:1px solid var(--line-strong);border-radius:99px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-weight:750;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.row-repeat:hover{border-color:var(--ink-3)}
-.row-repeat:active{transform:scale(.96);background:var(--yellow-soft)}
+.row-foot{display:block}
 /* ---------- A to Z in Contacts ---------- */
 .az-head{position:sticky;top:calc(var(--safe-t) + 48px);z-index:2;font-size:13px;font-weight:800;color:var(--ink-2);margin:10px 0 0;padding:4px 2px;background:var(--bg);scroll-margin-top:calc(var(--safe-t) + 52px)}
 .az-head:first-child{margin-top:0}
@@ -4613,8 +4610,7 @@ function renderHistory() {
       <span class="row-top"><span class="req-no">#${esc(r.ref_no)}</span><span class="row-date">${esc(fmtShort(r.created_at))}</span>${statusChips(r, r.id)}</span>
       <span class="row-route" style="display:block">${esc(r.pickup && r.pickup.name)}<span class="arrow" aria-hidden="true">\u2192</span><span class="sr-only"> to </span>${r.delivery && (r.delivery.name || r.delivery.address) ? esc(r.delivery.name || r.delivery.address) : '<span class="muted">No delivery listed</span>'}</span>
       <span class="row-foot"><span class="row-sub" style="display:block">${esc(sub)}</span>
-      ${showBy(r) ? `<span class="row-sub" style="display:block">Submitted by <b>${esc(submitterName(r))}</b></span>` : ''}</span></button>
-      <button class="row-repeat" type="button" data-act="repeat" data-id="${esc(r.id)}" aria-label="Repeat #${esc(r.ref_no)}">${icon('repeat', 'sm')}Repeat</button></div>`;
+      ${showBy(r) ? `<span class="row-sub" style="display:block">Submitted by <b>${esc(submitterName(r))}</b></span>` : ''}</span></button></div>`;
   });
   if (open) html += '</div>';
   box.innerHTML = html;
