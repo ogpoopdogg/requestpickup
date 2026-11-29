@@ -95,6 +95,13 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     // The full form and the review sheet, on a computer (phones get the guided steps, tested further down)
     const { page, errors, ctx } = await open(browser, base, { user: USER, data: DATA }, DESK);
     await page.waitForSelector('#view-app:not([hidden])');
+    // A day closed in dispatch with no reason (saved as "Closed"): "Closed until …", never "Closed for Closed"
+    {
+      const txt = await page.evaluate(() => { const d = shopTodayStr(), was = shopCal[d]; shopCal[d] = { closed: true, note: 'Closed' }; const t = shopStatus().html + ' ' + afterHoursText(); shopCal[d] = { closed: true, note: 'Boxing Day' }; const named = shopStatus().html; shopCal[d] = was; renderShopStatus(); return { t, named }; });
+      assert.match(txt.t, /Closed until/);
+      assert.doesNotMatch(txt.t, /for Closed/);
+      assert.match(txt.named, /Closed for Boxing Day until/);
+    }
     assert.strictEqual((await page.textContent('#new-repeat-latest')).trim(), 'Repeat last');
     assert.ok(await page.isVisible('.topbar .tabbar .tab[data-nav=history]'), 'menu in the top bar on a computer');
     assert.ok(await page.isVisible('#top-call[href^="tel:"]'), 'call dispatch from the top bar');
@@ -753,14 +760,12 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.deepStrictEqual(e3, [], 'no script errors in period-at-a-time History');
       await c3.close();
     }
-    // Rules not updated yet: the new query is refused, so everything loads the old way
+    // The History query refused (the 28 Nov 2026 rules are live, so there's no old way any more): it says so, without crashing
     {
       const { page: p4, errors: e4, ctx: c4 } = await open(browser, base, { user: USER, data: keyed, denyBy: ['company_created'] });
       await p4.waitForSelector('#view-app:not([hidden])');
-      await p4.waitForFunction(() => S.reqLoaded);
-      assert.deepStrictEqual(await p4.evaluate(() => Object.keys(S.requests).sort()), ['r0', 'r1', 'r9'], 'falls back to loading every request');
-      assert.strictEqual(await p4.locator('.toast').count(), 0, 'no error shown for the fallback');
-      assert.deepStrictEqual(e4, [], 'no script errors in the fallback');
+      await p4.waitForSelector('.toast:has-text("Couldn’t load request history")');
+      assert.deepStrictEqual(e4, [], 'no script errors when History is refused');
       await c4.close();
     }
     // Audit fixes (22 Nov 2026)
