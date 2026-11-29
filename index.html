@@ -701,6 +701,17 @@ html{scroll-padding-bottom:calc(var(--nav-h) + var(--safe-b) + 84px)}
 .home-tip small{display:block;font-size:12.5px;color:var(--ink-2)}
 .home-tip-btns{display:flex;gap:6px;margin-left:auto}
 #new-form-wrap.guided:not([data-step="1"]) #new-install{display:none}
+/* Install tips: a black card that stands out on every screen it's on, at the top */
+.install-tip{background:#0b0b0b;border:2px solid var(--yellow);color:#fff;padding:14px;gap:12px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.install-tip .cta-ic{position:relative;width:44px;height:44px;border-radius:12px}
+.install-tip .cta-ic .i{width:22px;height:22px;stroke-width:2.4}
+.install-tip .cta-ic::after{content:'';position:absolute;inset:-4px;border-radius:15px;border:2px solid var(--yellow);opacity:0;pointer-events:none;animation:ctaPulse 1.6s ease-out .6s 3}
+.install-tip b{font-size:16.5px;font-weight:800;color:#fff}
+.install-tip small{font-size:13.5px;color:#e8e8e8}
+.install-tip .btn-primary{min-width:96px}
+.install-tip .btn-ghost{color:#cfcfcf}
+.install-tip .btn-ghost:not(:disabled):hover{background:rgba(255,255,255,.1);color:#fff}
+@media (prefers-reduced-motion: reduce){.install-tip .cta-ic::after{animation:none}}
 /* ---------- Repeat on every History row ---------- */
 .row-wrap{position:relative;border-top:1px solid var(--line)}
 .row-wrap:first-child{border-top:0}
@@ -1125,9 +1136,9 @@ body.desk main.app-main{padding-bottom:40px}
     <!-- New request -->
     <section id="tab-new" data-tab="new">
       <div id="new-form-wrap" data-step="1">
+        <div id="new-install"></div>
         <p class="shop-status" id="shop-status" role="status"><span class="dot" aria-hidden="true"></span><span id="shop-status-text"></span></p>
         <div class="notice warn" id="hold-notice" role="alert" hidden></div>
-        <div id="new-install"></div>
         <div class="guide-prog" id="guide-prog" aria-hidden="true"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="guide-step-txt">Step 1 of 4</span></div>
         <div class="page-head">
           <div><h1 id="form-title">New pickup</h1><h1 id="guide-q" class="guide-q" tabindex="-1">Where are we picking up?</h1><p class="guide-sub" id="guide-sub"></p></div>
@@ -1221,11 +1232,11 @@ body.desk main.app-main{padding-bottom:40px}
 
     <!-- History -->
     <section id="tab-history" data-tab="history" hidden>
+      <div id="hist-install"></div>
       <div class="page-head">
         <div><h1>History</h1></div>
         <button class="btn btn-secondary sm" type="button" data-act="export"><svg class="i sm"><use href="#i-download"/></svg>Export</button>
       </div>
-      <div id="hist-install"></div>
       <div class="searchbox field" style="margin-bottom:10px"><svg class="i"><use href="#i-search"/></svg><input id="hist-q" type="search" placeholder="Search name, address, PO or #" aria-label="Search history"></div>
       <div class="filter-row">
         <select id="hist-period" aria-label="Date range">
@@ -1273,6 +1284,7 @@ body.desk main.app-main{padding-bottom:40px}
 
     <!-- Account -->
     <section id="tab-account" data-tab="account" hidden>
+      <div id="account-install"></div>
       <div class="page-head"><div><h1>Account</h1></div></div>
       <div id="account-body"></div>
     </section>
@@ -3783,6 +3795,7 @@ function showSent() {
   const d = S.lastSent;
   const items = [itemsText(d.items), d.item_details].filter(Boolean).join(', ');
   $('#sent-wrap').innerHTML = `
+    ${homeTip()}
     <div class="ticket" role="status">
       <div class="ticket-top">
         <div class="ticket-kicker">
@@ -3809,7 +3822,7 @@ function showSent() {
       <button class="btn btn-secondary block" type="button" data-act="msg-sent" style="margin-top:10px">${icon('chat', 'sm')}Message dispatch about #${esc(d.refNo)}</button>
     </section>
     ${saveNewPlacesHtml(d)}
-    ${pushTip() || homeTip()}
+    ${pushTip()}
     <div style="display:grid;gap:10px">
       <button class="btn btn-primary btn-outlined block" type="button" data-act="new-request">New request</button>
       <button class="btn btn-secondary block" type="button" data-act="send-again">${icon('repeat')}Send the same again</button>
@@ -3875,11 +3888,11 @@ const tipKey = () => `ec_hs_tip_${S.user ? S.user.uid : ''}`;
 const placeTipKey = (where) => `ec_hs_tip_${where}_${S.user ? S.user.uid : ''}`;
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
-function installTipHtml(where, title, sub) {
+function installTipHtml(where, title, sub, canHide = true) {
   return `<div class="home-tip install-tip"${where === 'sent' ? ' id="install-cta-row"' : ''} data-tip="${where}">
       <span class="cta-ic">${icon('download')}</span>
       <span class="grow"><b>${title}</b><small>${sub}</small></span>
-      <span class="home-tip-btns"><button class="btn btn-primary sm" type="button" data-act="install-cta">Add it</button><button class="btn btn-ghost sm" type="button" data-act="install-tip-off" data-tip="${where}">Not now</button></span>
+      <span class="home-tip-btns"><button class="btn btn-primary sm" type="button" data-act="install-cta">Add it</button>${canHide ? `<button class="btn btn-ghost sm" type="button" data-act="install-tip-off" data-tip="${where}">Not now</button>` : ''}</span>
     </div>`;
 }
 // After a send. The first Not now hides it until 3 more pickups are sent, then it shows one last time.
@@ -4912,6 +4925,8 @@ function renderAccount() {
   const usesPassword = S.user.providerData.some((p) => p.providerId === 'password');
   const theme = S.themePref || 'light';
   const members = Object.entries(S.members).sort((a, b) => (a[1].role === 'owner' ? -1 : b[1].role === 'owner' ? 1 : (a[1].name || '').localeCompare(b[1].name || '')));
+  const ai = $('#account-install');
+  if (ai) ai.innerHTML = canOfferInstall() ? installTipHtml('account', 'Install the app on this phone', 'It opens like an app from your home screen, so a pickup is one tap away.', false) : '';
   box.innerHTML = `
     <div class="card">
       <div class="card-head"><h2>You</h2><button class="btn btn-secondary sm" type="button" data-act="edit-profile">${icon('edit', 'sm')}Edit</button></div>
@@ -4950,7 +4965,6 @@ function renderAccount() {
         <label><input type="radio" name="theme" value="light"${theme === 'light' ? ' checked' : ''}><span>Light</span></label>
         <label><input type="radio" name="theme" value="dark"${theme === 'dark' ? ' checked' : ''}><span>Dark</span></label>
       </div>
-      ${canOfferInstall() ? `<button class="btn btn-secondary block" type="button" data-act="install-cta" style="margin-top:14px">${icon('download', 'sm')}Install the app on this device</button>` : ''}
     </div>
 
     <div class="card">
