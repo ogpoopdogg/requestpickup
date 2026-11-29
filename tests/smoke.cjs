@@ -338,8 +338,30 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await page.fill('#hist-to', '2026-02-01');
     assert.deepStrictEqual([await page.inputValue('#hist-from'), await page.inputValue('#hist-to')], ['2026-02-01', '2026-03-01'], 'backwards range swapped');
     assert.strictEqual(await page.evaluate(() => getComputedStyle(document.getElementById('hist-period')).fontSize), '16px', '3.6 no zoom on iPhone');
-    // 2.9 import contacts from a CSV
+    // Export: no Repeat last beside it; pick the days first, Print and Save to PDF are separate buttons
+    assert.strictEqual(await page.locator('#tab-history .page-head [data-act=repeat]').count(), 0, 'no Repeat last at the top of History');
+    await page.selectOption('#hist-period', 'all');
+    await page.click('#tab-history [data-act=export]');
+    await page.waitForSelector('#sheet-body #ex-period');
+    assert.strictEqual(await page.inputValue('#ex-period'), 'all', 'starts on the days History shows');
+    assert.ok(await page.isVisible('#sheet-body [data-act=export-print]') && await page.isVisible('#sheet-body [data-act=export-pdf]'), 'Print and Save to PDF buttons');
+    const allCount = await page.textContent('#ex-count');
+    await page.selectOption('#ex-period', '7');
+    assert.match(await page.textContent('#ex-count'), /Last 7 days/, 'count follows the chosen days');
+    await page.selectOption('#ex-period', 'custom');
+    assert.ok(await page.isVisible('#ex-from'), 'Pick dates shows From and To');
+    await page.selectOption('#ex-period', 'all');
+    assert.strictEqual(await page.textContent('#ex-count'), allCount);
+    await page.evaluate(() => closeSheet());
+    await page.waitForFunction(() => document.getElementById('sheet').hidden);
+    // 2.9 import contacts from a CSV: short steps show only after Import is pressed
     await page.click('.tab[data-nav=contacts]');
+    assert.doesNotMatch(await page.textContent('#tab-contacts'), /Save it as/, 'no steps before the button');
+    await page.click('#tab-contacts .page-head [data-act=contact-import]');
+    await page.waitForSelector('#sheet-body .imp-steps');
+    assert.match(await page.textContent('#sheet-body'), /Name[\s\S]*Address[\s\S]*CSV[\s\S]*Choose file/);
+    await page.evaluate(() => closeSheet());
+    await page.waitForFunction(() => document.getElementById('sheet').hidden);
     await page.setInputFiles('#contacts-file', { name: 'customers.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Address,City,Phone\r\nWestman Tire,200 18th St,Brandon,204-555-0199\r\nAcme Supply,12 Main St,,\r\n,No Name Rd,,\r\n"Lake Clinic, East",5 Lake Rd,Brandon,\r\n') });
     await page.waitForSelector('#imp-go');
     assert.match(await page.textContent('#sheet-body'), /2 new contacts to add[\s\S]*1 row already in your contacts[\s\S]*1 row without a name or address/);
