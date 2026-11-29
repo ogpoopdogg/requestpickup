@@ -536,6 +536,8 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.strictEqual(await pi.locator('#new-install .install-tip').count(), 0, 'no New pickup tip once pickups have been sent');
       await pi.click('[data-nav=history]');
       await pi.waitForSelector('#hist-install .install-tip');
+      assert.strictEqual(await pi.evaluate(() => document.querySelector('#tab-history').firstElementChild.id), 'hist-install', 'History tip above the heading');
+      if (SHOTS) await pi.waitForTimeout(1200);
       await shot(pi, 'install-history');
       await pi.click('#hist-install [data-act=install-tip-off]');
       assert.strictEqual(await pi.locator('#hist-install .install-tip').count(), 0, 'Not now hides the History tip');
@@ -556,6 +558,17 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
         return out;
       });
       assert.deepStrictEqual(due, [true, false, false, true, false, 'done', true], 'after-send tip comes back once after 3 pickups');
+      await pi.click('#sheet [data-act=sheet-close]');
+      await pi.waitForFunction(() => !document.querySelector('#sheet.open'));
+      // The after-send tip is the first thing on the sent screen
+      await pi.click('[data-nav=new]');
+      await pi.evaluate(() => {
+        S.lastSent = { refNo: 1205, pickup: { name: 'Acme Supply', address: '12 Main St' }, delivery: { name: 'Smith Co', address: '40 Park Ave' }, items: [{ qty: 2, type: 'box', weight: '30' }], when: 'asap', payment: 'prepaid', sentAt: Date.now() };
+        showSent(); document.getElementById('new-form-wrap').hidden = true; document.getElementById('sent-wrap').hidden = false;
+      });
+      assert.strictEqual(await pi.evaluate(() => document.querySelector('#sent-wrap').firstElementChild.id), 'install-cta-row', 'after-send tip at the top');
+      if (SHOTS) await pi.waitForTimeout(1500);
+      await shot(pi, 'install-sent');
       await pi.reload();
       await pi.waitForSelector('#view-app:not([hidden])');
       await pi.click('[data-nav=history]');
@@ -571,11 +584,34 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.ok(await pn.isVisible('#new-install .install-tip'), 'New pickup tip on step 1');
       assert.deepStrictEqual(en, [], 'no script errors on the first New pickup');
       await cn.close();
-      // Not offered once it is installed (or in a browser that can't install)
+      // Not offered in a browser that can't install
       const { page: pd, ctx: cd } = await open(browser, base, { user: USER, data: fresh });
       await pd.waitForSelector('#view-app:not([hidden])');
       assert.strictEqual(await pd.locator('.install-tip').count(), 0, 'no tips where the browser cannot install');
+      // Chrome/Android: tips show when the browser offers install, and all go away the moment it is installed
+      await pd.evaluate(() => { const e = new Event('beforeinstallprompt'); e.prompt = () => {}; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); });
+      await pd.waitForSelector('#new-install .install-tip');
+      assert.strictEqual(await pd.evaluate(() => document.querySelector('#new-install').firstElementChild === document.querySelector('#new-install .install-tip') && document.querySelector('#new-form-wrap').firstElementChild.id === 'new-install'), true, 'New pickup tip is at the very top');
+      await pd.click('[data-nav=account]');
+      assert.ok(await pd.isVisible('#tab-account > #account-install:first-child .install-tip'), 'Account banner at the top');
+      if (SHOTS) await pd.waitForTimeout(1200);
+      await shot(pd, 'install-account-top');
+      if (SHOTS) { await pd.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark')); await pd.waitForTimeout(1200); await shot(pd, 'install-account-dark'); await pd.evaluate(() => document.documentElement.setAttribute('data-theme', 'light')); }
+      await pd.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+      await pd.waitForFunction(() => !document.querySelector('.install-tip:not([hidden])'));
+      await pd.click('[data-nav=new]');
+      assert.strictEqual(await pd.locator('.install-tip:not([hidden])').count(), 0, 'installed: no tips anywhere');
       await cd.close();
+      // Opened from the home screen (already installed): no tips, even on an iPhone
+      const { page: ps, ctx: cs } = await open(browser, base, { user: USER, data: DATA }, PHONE, IPHONE);
+      await ps.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }); });
+      await ps.reload();
+      await ps.waitForSelector('#view-app:not([hidden])');
+      for (const tab of ['history', 'account', 'new']) {
+        await ps.click(`[data-nav=${tab}]`);
+        assert.strictEqual(await ps.locator('.install-tip').count(), 0, `installed app: no tip on ${tab}`);
+      }
+      await cs.close();
     }
     // 2.3 home-screen shortcut "Repeat last" fills in the latest request
     {
