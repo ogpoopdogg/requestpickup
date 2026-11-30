@@ -1484,6 +1484,9 @@ const phoneDigits = (v) => String(v || '').replace(/\D/g, '');
 const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 // @ec.com is the E&C staff sign-in domain; staff logins are made by an admin, never through customer sign-up.
 const isStaffDomain = (v) => /@ec\.com$/i.test(String(v || '').trim());
+// Any of the account's emails (its own, or one from Google) on the staff domain. Staff use the dispatch app, not this one.
+const isStaffAccount = (user) => !!user && [user.email].concat((user.providerData || []).map((p) => p && p.email)).some(isStaffDomain);
+const STAFF_BLOCKED_MSG = '@ec.com accounts can\u2019t sign in to the pickup app. Use your own email address.';
 
 function randomCode(len = 8) {
   const bytes = new Uint8Array(len);
@@ -2011,6 +2014,7 @@ function sendSecurityReport(report) {
 // A sign-in that worked, so the security log can show which app it was (Firebase can't tell the
 // server). Sent once per sign-in: reopening a page that is already signed in doesn't count.
 function ecReportSignedIn(user) {
+    if (isStaffAccount(user)) return; // refused and signed out (see handleUser), so it isn't a sign-in here
     const t = Date.parse(user && user.metadata && user.metadata.lastSignInTime);
     if (!t || Math.abs(Date.now() - t) > 10 * 60 * 1000) return;
     try {
@@ -2332,9 +2336,13 @@ $('#auth-form').addEventListener('submit', async (e) => {
   const btn = $('#auth-submit');
   clearErrorsIn($('#auth-form'));
   if (!validEmail(email)) { fieldProblem('auth-email', 'Enter a valid email address.'); return; }
+  if (isStaffDomain(email)) {
+    if (S.authMode === 'create') { reportFailedSignIn(email, { code: 'app/staff-email-signup' }, 'signup'); fieldProblem('auth-email', '@ec.com addresses can\u2019t be used to create an account here. Use your own email address.'); }
+    else { reportFailedSignIn(email, { code: 'app/staff-email-signin' }, 'signin'); fieldProblem('auth-email', STAFF_BLOCKED_MSG); }
+    return;
+  }
   if (!password) { fieldProblem('auth-password', 'Enter your password.'); return; }
   if (S.authMode === 'create') {
-    if (isStaffDomain(email)) { reportFailedSignIn(email, { code: 'app/staff-email-signup' }, 'signup'); fieldProblem('auth-email', '@ec.com addresses can\u2019t be used to create an account here. Use your own email address.'); return; }
     if (password.length < 8) { fieldProblem('auth-password', 'Use a password with at least 8 characters.'); return; }
     if (password !== $('#auth-confirm').value) { fieldProblem('auth-confirm', 'The passwords don\u2019t match.'); return; }
   }
@@ -2540,6 +2548,16 @@ async function handleUser(user) {
   resetSession();
   S.user = user;
   if (!user) { setAuthMode('signin'); show('auth'); return; }
+  // @ec.com staff accounts (typed in, from Google, or already signed in) are signed straight back out
+  if (isStaffAccount(user)) {
+    const google = (user.providerData || []).some((p) => p && p.providerId === 'google.com');
+    reportFailedSignIn(user.email, { code: 'app/staff-email-signin' }, 'signin', google ? 'google' : 'password');
+    S.user = null;
+    auth.signOut().catch(() => {});
+    setAuthMode('signin'); show('auth');
+    toast(STAFF_BLOCKED_MSG, 'error', 7000);
+    return;
+  }
   // New email/password accounts verify a mobile number by SMS. Google sign-ins (verified email) skip this.
   if (!user.emailVerified && !user.phoneNumber) { $('#verify-email').textContent = user.email || ''; resetSmsUi(); show('verify'); return; }
   show('loading');
