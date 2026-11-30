@@ -19,3 +19,5 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Smoke test the pickup page in a browser
         run: node tests/smoke.cjs
+      - name: Check that open apps update themselves
+        run: node tests/update.cjs
