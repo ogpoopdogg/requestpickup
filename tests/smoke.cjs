@@ -83,6 +83,32 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.deepStrictEqual(errors, [], 'no script errors on the sign-in screen');
       await ctx.close();
     }
+    // @ec.com staff accounts can't use the pickup app: refused when typed, and signed out if they get in (Google)
+    {
+      const { page, errors, ctx } = await open(browser, base, { user: null, data: DATA });
+      await page.waitForSelector('#view-auth:not([hidden])');
+      await page.evaluate(() => setAuthMode('signin'));
+      await page.fill('#auth-email', 'Dana@EC.com');
+      await page.fill('#auth-password', 'whatever1');
+      await page.click('#auth-submit');
+      assert.match(await page.textContent('#auth-email-err'), /@ec\.com accounts can\u2019t sign in/);
+      await page.evaluate(() => setAuthMode('create'));
+      await page.click('#auth-submit');
+      assert.match(await page.textContent('#auth-email-err'), /can\u2019t be used to create an account/);
+      assert.deepStrictEqual(errors, []);
+      await ctx.close();
+    }
+    {
+      const staff = { uid: 's1', email: 'dana@ec.com', displayName: 'Dana', providerData: [{ providerId: 'google.com', email: 'dana@ec.com' }] };
+      const { page, errors, ctx } = await open(browser, base, { user: staff, data: DATA });
+      await page.waitForSelector('#view-auth:not([hidden])');
+      assert.strictEqual(await page.evaluate(() => firebase.auth().currentUser), null, 'signed back out');
+      assert.match(await page.textContent('body'), /@ec\.com accounts can\u2019t sign in to the pickup app/);
+      assert.ok(await page.isHidden('#view-app') && await page.isHidden('#view-onboard'), 'never reaches the app');
+      await shot(page, 'staff-blocked');
+      assert.deepStrictEqual(errors, []);
+      await ctx.close();
+    }
     // On a computer the sign-in card is at the top, beside the pitch, without scrolling
     {
       const { page, errors, ctx } = await open(browser, base, { user: null, data: DATA }, DESK);
