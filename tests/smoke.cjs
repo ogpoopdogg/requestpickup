@@ -25,6 +25,7 @@ const DATA = {
       address_book: { a1: { name: 'Acme Supply', address: '12 Main St', verified: false } }
     }
   },
+  dispatch_settings: { piece_types: { bag: { one: 'bag', many: 'bags', t: 1 } } },
   requests: {
     r1: { ref_no: 1201, status: 'new', company_id: 'c1', company_name: 'Acme Supply', customer_uid: 'u1', pickup: { name: 'Acme Supply', address: '12 Main St' }, delivery: { name: 'Smith Co', address: '40 Park Ave' }, items: [{ qty: 2, type: 'box' }], items_text: '2 boxes', payment: 'prepaid', when: 'asap', created_at: now - 25 * 60000 },
     r0: { ref_no: 1190, status: 'dispatched', company_id: 'c1', company_name: 'Acme Supply', customer_uid: 'u1', pickup: { name: 'Acme Supply', address: '12 Main St' }, delivery: { name: 'Lake Clinic' }, items_text: '1 box', payment: 'collect', created_at: now - 3 * 86400000, dispatched_at: now - 3 * 86400000 + 3600000 }
@@ -507,6 +508,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.strictEqual(await pg.evaluate(() => S.step), 3, 'stays on the items step without a weight or size');
       await pg.fill('#item-rows [data-field=weight]', '300');
       assert.match(await pg.textContent('#items-preview'), /2 pallets/);
+      // Piece types added in the Dispatch app show as kinds too, before Other; the word is kept with the line
+      assert.deepStrictEqual(await pg.$$eval('#item-rows .tchip', (l) => l.map((x) => x.textContent.trim())), ['Boxes', 'Pieces', 'Pallets', 'Bundles', 'Bags', 'Other']);
+      assert.deepStrictEqual(await pg.evaluate(() => { const was = S.items; S.items = [{ qty: 2, type: 'c_bag', weight: '5' }]; const r = [itemsText(S.items), readForm().items[0]]; S.items = was; return r; }), ['2 bags 5 lbs', { qty: 2, type: 'c_bag', other: 'bags', weight: 5 }]);
+      assert.strictEqual(await pg.evaluate(() => itemLabel({ qty: 1, type: 'c_gone', other: 'crate' })), '1 crate', 'a removed type still reads right');
       assert.match(await pg.textContent('#next-day-btn'), /^Next business day: /);
       await shot(pg, 'guided-3');
       await pg.click('#btn-review');

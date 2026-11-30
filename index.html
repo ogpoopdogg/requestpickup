@@ -1405,13 +1405,27 @@ const auth = firebase.auth();
 const db = firebase.database();
 const TS = firebase.database.ServerValue.TIMESTAMP;
 
-const ITEM_TYPES = [
+const BASE_TYPES = [
   { id: 'box', label: 'Boxes', one: 'box', many: 'boxes' },
   { id: 'piece', label: 'Pieces', one: 'piece', many: 'pieces' },
   { id: 'pallet', label: 'Pallets', one: 'pallet', many: 'pallets' },
   { id: 'bundle', label: 'Bundles', one: 'bundle', many: 'bundles' },
   { id: 'other', label: 'Other', one: 'other', many: 'other' }
 ];
+/* Piece types the dispatchers add in the Dispatch app's Settings (like "bag"):
+   dispatch_settings/piece_types/<key> = { one, many }. They show before Other. Ids are "c_<key>",
+   the same as in Dispatch. Until the database rule lets customers read it, only the built-in ones show. */
+let ITEM_TYPES = BASE_TYPES;
+let pieceTypes = (() => { try { return JSON.parse(localStorage.getItem('rp_piece_types')) || {}; } catch (e) { return {}; } })();
+function rebuildItemTypes() {
+  const mine = Object.keys(pieceTypes || {}).map((k) => {
+    const v = pieceTypes[k] || {};
+    const one = String(v.one || '').trim(), many = String(v.many || '').trim();
+    return one && many ? { id: `c_${k}`, label: many.replace(/^./, (c) => c.toUpperCase()), one, many, custom: true } : null;
+  }).filter(Boolean).sort((a, b) => a.label.localeCompare(b.label));
+  ITEM_TYPES = BASE_TYPES.slice(0, -1).concat(mine, BASE_TYPES.slice(-1));
+}
+rebuildItemTypes();
 // Home-screen shortcuts (manifest.json) open index.html?go=new or ?go=repeat
 const START_GO = (() => { try { return new URLSearchParams(location.search).get('go') || ''; } catch (e) { return ''; } })();
 let pendingGo = START_GO;
@@ -1499,7 +1513,8 @@ const normalizeCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g,
 function itemLabel(it) {
   const t = ITEM_TYPES.find((x) => x.id === it.type) || ITEM_TYPES[0];
   const qty = Number(it.qty) || 0;
-  let s = it.type === 'other' && String(it.other || '').trim() ? `${qty} ${String(it.other).trim()}` : `${qty} ${qty === 1 ? t.one : t.many}`;
+  // A dispatcher piece type keeps its word in "other", so it still reads right if it's removed later
+  let s = (it.type === 'other' || (/^c_/.test(it.type || '') && !ITEM_TYPES.some((x) => x.id === it.type))) && String(it.other || '').trim() ? `${qty} ${String(it.other).trim()}` : `${qty} ${qty === 1 ? t.one : t.many}`;
   const w = Number(it.weight);
   if (it.weight !== '' && it.weight != null && w > 0) s += ` ${+w.toFixed(1)} ${w === 1 ? 'lb' : 'lbs'}`;
   const dims = String(it.dims || '').trim();
@@ -1580,6 +1595,16 @@ function shopHolidays(y) {
 /* Days set in the dispatch app's Settings (shop_calendar/<YYYY-MM-DD> = { closed, note }) win over the
    built-in weekends and holidays: closed:true closes a day (Boxing Day, a storm), closed:false opens one. */
 let shopCal = {};
+function watchPieceTypes() {
+  listen(db.ref('dispatch_settings/piece_types'), 'value', (snap) => {
+    pieceTypes = snap.val() || {};
+    try { localStorage.setItem('rp_piece_types', JSON.stringify(pieceTypes)); } catch (e) { /* fine */ }
+    rebuildItemTypes();
+    // Redraw the kind chips unless a box in them is being typed in
+    const rows = $('#item-rows');
+    if (rows && S.items && !rows.contains(document.activeElement)) renderItems();
+  }, () => {}); // rule not added yet: the built-in kinds still work
+}
 function watchShopCalendar() {
   listen(db.ref('shop_calendar').orderByKey().startAt(shopTodayStr()), 'value', (snap) => {
     shopCal = snap.val() || {};
@@ -2707,6 +2732,7 @@ function enterApp(cid, company) {
 
   startRequests(cid, S.sessionToken);
   watchShopCalendar();
+  watchPieceTypes();
   watchDeletionRequest(uid);
   loadMsgSeen();
   watchMsgSeen(uid);
@@ -2908,7 +2934,7 @@ function renderItems() {
         <input type="number" inputmode="numeric" min="1" max="999" value="${esc(it.qty)}" data-field="qty" aria-label="How many">
         <button type="button" data-act="qty-inc" aria-label="More">+</button>
       </div>
-      <div class="type-chips" role="radiogroup" aria-label="Item type">${ITEM_TYPES.map((t) => `<label class="tchip"><input type="radio" name="item-type-${i}" value="${t.id}" data-field="type"${t.id === it.type ? ' checked' : ''}><span>${t.label}</span></label>`).join('')}</div>
+      <div class="type-chips" role="radiogroup" aria-label="Item type">${ITEM_TYPES.map((t) => `<label class="tchip"><input type="radio" name="item-type-${i}" value="${esc(t.id)}" data-field="type"${t.id === it.type ? ' checked' : ''}><span>${esc(t.label)}</span></label>`).join('')}</div>
       ${single ? '' : `<button class="icon-btn" type="button" data-act="item-remove" aria-label="Remove this line">${icon('x')}</button>`}
       <div class="item-size">
         ${weightHtml(it)}
@@ -3137,6 +3163,7 @@ function readForm() {
     items: S.items.filter((it) => Number(it.qty) > 0).map((it) => {
       const o = { qty: Number(it.qty), type: it.type };
       if (it.type === 'other') o.other = String(it.other || '').trim().slice(0, 60); // the database takes 60 characters
+      else if (/^c_/.test(it.type)) { const t = ITEM_TYPES.find((x) => x.id === it.type); if (t) o.other = (o.qty === 1 ? t.one : t.many).slice(0, 60); }
       const w = parseFloat(it.weight);
       if (w > 0) o.weight = +w.toFixed(1);
       const dims = String(it.dims || '').trim();
@@ -3271,7 +3298,7 @@ function fillForm(r, { keepSchedule }) {
   fillLeg('delivery', r.delivery || {});
   const items = r.items ? (Array.isArray(r.items) ? r.items : Object.values(r.items)) : [];
   S.dateOther = false;
-  S.items = items.length ? items.map((it) => ({ typeSet: true, qty: it.qty || 1, type: it.type || 'box', weight: it.weight != null ? String(it.weight) : '', dims: it.dims || '', other: it.other || '' })) : [{ qty: 1, type: usualType(), weight: '' }];
+  S.items = items.length ? items.map((it) => ({ typeSet: true, qty: it.qty || 1, type: /^c_/.test(it.type || '') && !ITEM_TYPES.some((x) => x.id === it.type) ? 'other' : it.type || 'box', weight: it.weight != null ? String(it.weight) : '', dims: it.dims || '', other: it.other || '' })) : [{ qty: 1, type: usualType(), weight: '' }];
   renderItems();
   $('#item-details').value = r.item_details || '';
   $$('input[name=payment]').forEach((x) => { x.checked = x.value === r.payment; });
