@@ -1593,7 +1593,8 @@ function shopHolidays(y) {
   });
 }
 /* Days set in the dispatch app's Settings (shop_calendar/<YYYY-MM-DD> = { closed, note }) win over the
-   built-in weekends and holidays: closed:true closes a day (Boxing Day, a storm), closed:false opens one. */
+   built-in weekends and holidays: closed:true closes a day (Boxing Day, a storm), closed:false opens one.
+   closed:true with closes_at "HH:MM" = open in the morning, closed from that time (Christmas Eve at 12:00). */
 let shopCal = {};
 function watchPieceTypes() {
   listen(db.ref('dispatch_settings/piece_types'), 'value', (snap) => {
@@ -1614,10 +1615,24 @@ function watchShopCalendar() {
     if (S.tab === 'messages') renderMessages();
   }, () => { shopCal = {}; }); // rules not updated yet: the built-in days still apply
 }
-// Why dispatch is closed on that day ("the weekend", "Canada Day"), or '' if it's open
+// The time dispatch closes early on that day ("12:00" on Christmas Eve), or '' for a normal day
+function shopEarlyClose(ds) {
+  const set = shopCal[ds];
+  const at = set && set.closed ? String(set.closes_at || '') : '';
+  return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(at) && at < CLOSE_AT ? at : '';
+}
+// The time dispatch closes on that day: 5:00 pm, or earlier on a day set to close early
+const shopCloseAt = (ds) => shopEarlyClose(ds) || CLOSE_AT;
+// The reason typed for a day that closes early ("Christmas Eve"), or ''
+function shopEarlyNote(ds) {
+  const note = String((shopCal[ds] && shopCal[ds].note) || '').trim();
+  return /^closed\.?$/i.test(note) ? '' : note;
+}
+// Why dispatch is closed on that day ("the weekend", "Canada Day"), or '' if it's open (a day that closes early counts as open)
 function shopClosedReason(ds) {
   const set = shopCal[ds];
   if (set && set.closed === false) return '';
+  if (shopEarlyClose(ds)) return '';
   if (set && set.closed) { const note = String(set.note || '').trim(); return note && !/^closed\.?$/i.test(note) ? note : 'the day'; } // dispatch saves "Closed" when no reason is typed
   const d = parseLocalDate(ds);
   if (d.getDay() === 0 || d.getDay() === 6) return 'the weekend';
@@ -1642,9 +1657,11 @@ function shopStatus() {
   // Short: "Closed until 6:30 am tomorrow". A holiday or a day dispatch closed keeps its name.
   const until = () => `until ${fmtHM(OPEN_AT)} ${dayPhrase(nextOpenDay(today), today)}`;
   const named = why && why !== 'the day' && why !== 'the weekend' ? ` for ${esc(why)}` : '';
+  const early = shopEarlyClose(today), closeAt = shopCloseAt(today), eNote = early ? shopEarlyNote(today) : '';
   if (why) return { open: false, html: `<b>Closed${named} ${esc(until())}.</b>` };
-  if (hm < OPEN_AT) return { open: false, html: `<b>Opens at ${fmtHM(OPEN_AT)} today.</b>` };
-  if (hm >= CLOSE_AT) return { open: false, html: `<b>Closed ${esc(until())}.</b>` };
+  if (hm >= closeAt) return { open: false, html: `<b>Closed${eNote ? ` for ${esc(eNote)}` : ''} ${esc(until())}.</b>` };
+  if (hm < OPEN_AT) return { open: false, html: `<b>Opens at ${fmtHM(OPEN_AT)} today${early ? `, closes early at ${fmtHM(early)}` : ''}.</b>` };
+  if (early) return { open: true, html: `Dispatch is open, <b>closes early at ${fmtHM(early)} today</b>${eNote ? ` (${esc(eNote)})` : ''}` };
   return { open: true, html: `Dispatch is open, <b>until ${fmtHM(CLOSE_AT)}</b>` };
 }
 // While dispatch is closed: a pickup can still be sent now, and dispatch sees it when they open
@@ -1664,12 +1681,14 @@ function afterHoursText() {
   const why = shopClosedReason(today);
   const when = () => `They\u2019ll see this request at ${fmtHM(OPEN_AT)} ${dayPhrase(nextOpenDay(today), today)}.`;
   if (why) return `Dispatch is closed ${why === 'the day' ? 'today' : `for ${why}`} (open weekdays, ${HOURS_TEXT}). ${when()}`;
+  const early = shopEarlyClose(today);
+  if (early && hm >= early) { const n = shopEarlyNote(today); return `Dispatch closed early today at ${fmtHM(early)}${n ? ` (${n})` : ''}. ${when()}`; }
   if (hm < OPEN_AT) return `Dispatch opens at ${fmtHM(OPEN_AT)}. They\u2019ll see this request then.`;
   if (hm >= CLOSE_AT) return `Dispatch is closed for the day (open ${HOURS_TEXT}). ${when()}`;
   return '';
 }
 // Dispatch won't open again today (a closed day, or after closing time), as opposed to not open yet this morning
-function closedRestOfToday() { return !!shopClosedReason(shopTodayStr()) || shopNowHM() >= CLOSE_AT; }
+function closedRestOfToday() { return !!shopClosedReason(shopTodayStr()) || shopNowHM() >= shopCloseAt(shopTodayStr()); }
 const dispatchCall = () => (DISPATCH_PHONE ? `<span class="call-row"><a class="btn btn-secondary sm" href="tel:${esc(phoneDigits(DISPATCH_PHONE))}">${icon('phone', 'sm')}Call</a><a class="btn btn-secondary sm" href="sms:${esc(phoneDigits(DISPATCH_PHONE))}">${icon('chat', 'sm')}Text</a></span>` : '');
 
 /* =========================================================
@@ -3513,9 +3532,13 @@ function reviewNotes(d) {
   // Closed for the rest of today: one tap books it for the next business day instead of as soon as possible
   const nd = closed && closedRestOfToday() ? nextOpenDay(shopTodayStr()) : '';
   const ndBtn = nd ? `<button class="btn btn-secondary sm notice-btn" type="button" data-act="next-day-check">${icon('calendar', 'sm')}Book for ${esc(fmtDay(nd))} instead</button>` : '';
-  const late = d.ready_after && d.ready_after >= CLOSE_AT ? `Dispatch closes at ${fmtHM(CLOSE_AT)}, before this pickup is ready. It may not be picked up until the next day.` : '';
+  const pDay = d.when === 'scheduled' && d.scheduled_for ? d.scheduled_for : shopTodayStr();
+  const pClose = shopCloseAt(pDay), pEarly = shopEarlyClose(pDay);
+  const late = d.ready_after && d.ready_after >= pClose ? `Dispatch closes at ${fmtHM(pClose)}${pEarly ? ' that day' : ''}, before this pickup is ready. It may not be picked up until the next business day.` : '';
+  // A scheduled pickup on a day dispatch closes early (Christmas Eve at 12 pm)
+  const earlyDay = !late && pEarly && d.when === 'scheduled' ? `Dispatch closes early at ${fmtHM(pEarly)} on ${fmtDay(pDay)}${shopEarlyNote(pDay) ? ` (${shopEarlyNote(pDay)})` : ''}. Make sure the pickup is ready before then.` : '';
   const shut = d.when === 'asap' && d.closes_at && d.closes_at <= shopNowHM() ? `The pickup place closes at ${fmtHM(d.closes_at)}, and that time has already passed today. Check the closing time, or it may not be picked up until the next business day.` : '';
-  return [closed, late, shut].filter(Boolean).map((t) => `<div class="notice warn">${icon('clock')}<span>${esc(t)}${t === closed ? ndBtn : ''}</span></div>`).join('') + warn;
+  return [closed, late, earlyDay, shut].filter(Boolean).map((t) => `<div class="notice warn">${icon('clock')}<span>${esc(t)}${t === closed ? ndBtn : ''}</span></div>`).join('') + warn;
 }
 const payText = (p) => (p === 'collect' ? 'Collect' : p === 'prepaid' ? 'Prepaid' : '');
 function whenText(d) { return d.when === 'scheduled' ? (d.scheduled_for ? fmtDay(d.scheduled_for) : 'Pick a date') : 'As soon as possible'; }

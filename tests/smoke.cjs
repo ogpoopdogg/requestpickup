@@ -818,13 +818,26 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       const data = JSON.parse(JSON.stringify(DATA));
       data.companies.c1.address_book.a2 = { name: 'Smith & Sons', address: '5 Lake Rd', verified: false, notes: 'Dock door 3' };
       data.requests.r7 = { ref_no: 1207, status: 'new', company_id: 'c1', customer_uid: 'u1', pickup: { name: 'Acme Supply', address: '12 Main St' }, delivery: { name: '', address: '' }, items: [{ qty: 1, type: 'box', weight: 5 }], items_text: '1 box 5 lbs', payment: 'prepaid', when: 'scheduled', scheduled_for: today, created_at: now - 2 * 86400000 };
-      data.shop_calendar = { '2099-12-24': { closed: true, note: 'Staff training' }, '2099-12-25': { closed: false } };
+      data.shop_calendar = { '2099-12-24': { closed: true, note: 'Staff training' }, '2099-12-25': { closed: false }, '2099-12-23': { closed: true, closes_at: '12:00', note: 'Christmas Eve' }, [today]: { closed: true, closes_at: '12:00', note: 'Christmas Eve' } };
       const { page: p5, errors: e5, ctx: c5 } = await open(browser, base, { user: USER, data }, DESK);
       await p5.waitForSelector('#view-app:not([hidden])');
       await p5.waitForFunction(() => S.reqLoaded);
       // Q3: days set in the dispatch app close (or open) dispatch
       await p5.waitForFunction(() => shopClosedReason('2099-12-24') === 'Staff training');
       assert.strictEqual(await p5.evaluate(() => shopClosedReason('2099-12-25')), '', 'a holiday opened in Settings counts as open');
+      // A day that closes early (Christmas Eve at 12 pm): open in the morning, closed after
+      assert.strictEqual(await p5.evaluate(() => shopClosedReason('2099-12-23')), '', 'a day that closes early is open in the morning');
+      assert.strictEqual(await p5.evaluate(() => shopCloseAt('2099-12-23')), '12:00');
+      const atTime = (hm) => p5.evaluate((t) => { const real = window.shopNowHM; window.shopNowHM = () => t; const r = { st: shopStatus(), after: afterHoursText(), rest: closedRestOfToday() }; window.shopNowHM = real; return r; }, hm);
+      const morning = await atTime('10:00');
+      assert.ok(morning.st.open && /closes early at 12:00 pm today/.test(morning.st.html), morning.st.html);
+      assert.strictEqual(morning.after, '');
+      const noon = await atTime('12:30');
+      assert.ok(!noon.st.open && /Closed for Christmas Eve until 6:30 am/.test(noon.st.html), noon.st.html);
+      assert.match(noon.after, /closed early today at 12:00 pm \(Christmas Eve\)/);
+      assert.ok(noon.rest, 'after an early close, the rest of today is closed');
+      assert.match(await p5.evaluate(() => reviewNotes({ ...readForm(), when: 'scheduled', scheduled_for: '2099-12-23' })), /closes early at 12:00 pm on/);
+      assert.match(await p5.evaluate(() => reviewNotes({ ...readForm(), when: 'scheduled', scheduled_for: '2099-12-23', ready_after: '13:00' })), /closes at 12:00 pm that day, before this pickup is ready/);
       // 12 / Q5: Collect needs the recipient's name, address and phone
       await p5.fill('#pickup-name', 'Acme Supply');
       await p5.fill('#pickup-address', '12 Main St');
