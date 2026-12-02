@@ -255,6 +255,14 @@ p{margin:0}
   .home-grid{row-gap:0}
   .home-grid>.why{align-self:start;margin-top:44px}
   .home-grid>.phone-mock{align-self:start;margin-top:24px}
+  /* Bigger "Why use the app?" to fill the space beside the phone picture */
+  .why h2{font-size:46px;margin-bottom:34px}
+  .why ul{gap:44px}
+  .why li{grid-template-columns:62px minmax(0,1fr);gap:20px}
+  .why .ic{width:62px;height:62px;border-radius:16px}
+  .why .ic .i{width:32px;height:32px}
+  .why b{font-size:24px;margin-bottom:8px}
+  .why li span:not(.ic){font-size:18.5px;line-height:1.5}
 }
 @media (min-width:900px) and (hover:hover) and (pointer:fine){
   .hero-qr{display:flex;align-items:center;gap:20px;width:fit-content;max-width:500px;margin-top:22px;padding:16px 28px 16px 16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:0 1px 2px rgba(20,18,10,.05)}
